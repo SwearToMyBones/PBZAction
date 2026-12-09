@@ -1,0 +1,49 @@
+# Unreal Engine build & cache artifacts
+Binaries/
+DerivedDataCache/
+Intermediate/
+Saved/
+Build/
+
+# IDE & local tooling caches
+.vs/
+.vscode/
+.idea/
+.workbuddy/
+.ruff_cache/
+*.sln
+*.suo
+*.opensdf
+*.sdf
+*.VC.db
+*.VC.opendb
+*.user
+__pycache__/
+*.pyc
+
+# Stray binaries & logs
+*.dll
+*.exe
+*.pdb
+*.log
+*.log.txt
+*.err
+
+# Plan B lightweight showcase exclusions
+Content/
+*.html
+/*.mp4
+PlumPoleExecutionPlan.md
+
+# Extracted reference dumps (keep lightweight self-recorded demo clips in Reference/*.mp4)
+Reference/PBZ_*/
+
+# Local unpacking runtimes and temporary tool dumps
+Tools/cfg/
+Tools/dotnet10/
+Tools/dotnet-install.ps1
+Tools/pbz-unpack/
+Tools/json_*/
+Tools/pbz_*/
+Tools/*.txt
+Tools/__pycache__/

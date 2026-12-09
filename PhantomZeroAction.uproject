@@ -1,0 +1,35 @@
+{
+  "EngineAssociation": "5.8",
+  "Plugins": [
+    {
+      "Enabled": true,
+      "Name": "EnhancedInput"
+    },
+    {
+      "Enabled": true,
+      "Name": "ControlRig"
+    },
+    {
+      "TargetAllowList": [
+        "Editor"
+      ],
+      "Name": "PythonScriptPlugin",
+      "Enabled": true
+    },
+    {
+      "TargetAllowList": [
+        "Editor"
+      ],
+      "Name": "EditorScriptingUtilities",
+      "Enabled": true
+    }
+  ],
+  "Modules": [
+    {
+      "LoadingPhase": "Default",
+      "Name": "PhantomZeroAction",
+      "Type": "Runtime"
+    }
+  ],
+  "FileVersion": 3
+}
