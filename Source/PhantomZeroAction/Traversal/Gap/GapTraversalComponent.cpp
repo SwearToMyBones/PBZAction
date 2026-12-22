@@ -59,23 +59,15 @@ void UGapTraversalComponent::BeginPlay()
     AddTickPrerequisiteComponent(Pawn->GetCharacterMovement());
     // 2) 让角色骨骼网格体在本组件之后 Tick，确保骨骼在当帧立即按本组件刚设置的蒙太奇时间点解算姿态
     Pawn->GetMesh()->AddTickPrerequisiteComponent(this);
-    // 3) 运行时动态创建锁链视觉组件并挂载在角色对象下（作为 Outer）
-    Tether = NewObject<UGapTetherComponent>(Pawn);
-    // 向世界注册该动态创建的组件，使其能够参与渲染与 Tick
-    Tether->RegisterComponent();
-    // 4) 让锁链组件在骨骼网格体之后 Tick，从而 GetSocketLocation 读取到当帧最新手部位置，消除一帧拖影
-    Tether->AddTickPrerequisiteComponent(Pawn->GetMesh());
+    Tether = Pawn->FindComponentByClass<UGapTetherComponent>();
+    if (Tether)
+        Tether->AddTickPrerequisiteComponent(Pawn->GetMesh());
 }
 
-// 生命周期结束：强制收尾当前跨越状态并销毁运行时创建的锁链组件
 void UGapTraversalComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
     // 若当前仍处于跨越中，则立刻恢复角色状态并清理蒙太奇
     Finish();
-    // 销毁在 BeginPlay 中动态创建的锁链组件，避免残留
-    if (IsValid(Tether))
-        Tether->DestroyComponent();
-    // 调用父类结束逻辑
     Super::EndPlay(Reason);
 }
 
@@ -189,6 +181,11 @@ bool UGapTraversalComponent::Play(EGapPhase Next)
 // 响应玩家交互请求：搜索可用跨越点、启动起跳动画并接管角色运动
 bool UGapTraversalComponent::TryInteract()
 {
+    return RequestTraversal();
+}
+
+bool UGapTraversalComponent::StartTraversal()
+{
     // 接收 FindInteraction 探测出的对岸落点胶囊体中心坐标
     FVector Destination;
     // 搜索最佳沟壑跨越点
@@ -299,9 +296,9 @@ void UGapTraversalComponent::TickComponent(float Delta, ELevelTick Type, FActorC
     else if (Phase == EGapPhase::Flight)
         Fraction = 1.f - FMath::SmoothStep(Profile->RetractStart, Profile->RetractEnd, Sample.SourceTime);
     // 只要伸展比例大于 0 就驱动锁链组件显示并实时跟踪抓钩点；否则若锁链仍在 Tick 则将其隐藏
-    if (Fraction > 0)
+    if (Tether && Fraction > 0)
         Tether->ShowLine(Profile->HandSocket, Point->GrabPoint->GetComponentLocation(), Fraction);
-    else if (Tether->IsComponentTickEnabled())
+    else if (Tether && Tether->IsComponentTickEnabled())
         Tether->HideLine();
 
     // 落地收尾的提前取消（Early Cancel）判定：
@@ -339,4 +336,5 @@ void UGapTraversalComponent::Finish()
     // 清空临时蒙太奇与跨越点引用，避免持有过期的对象指针
     Montage = nullptr;
     Point = nullptr;
+    CompleteTraversal();
 }

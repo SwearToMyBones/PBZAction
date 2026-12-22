@@ -16,6 +16,8 @@
 
 // 头文件防重复包含指令，保证在同一编译单元内本头文件仅被解析一次
 #pragma once
+#include "Engine/DataAsset.h"
+#include "Abilities/TraversalActionComponent.h"
 // 引入 UE 核心精简基础库（提供 FVector、FRotator、FName、TArray、TMap、FMath 等基础类型与数学函数）
 #include "CoreMinimal.h"
 // 引入 Actor 组件基类 UActorComponent，使本组件可挂载到角色 Actor 上运行
@@ -101,11 +103,23 @@ struct FDownSlideSurface
 };
 
 // 峭壁/陡坡插刃速降组件：归类于 Traversal 分组，支持在蓝图编辑器中直接添加到角色上
+UCLASS(BlueprintType)
+class PHANTOMZEROACTION_API UDownSlideMotionProfile : public UDataAsset
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(EditAnywhere, Category="Motion")
+    TMap<FName, FDownSlideMotion> Motions;
+};
+
 UCLASS(ClassGroup = (Traversal), meta = (BlueprintSpawnableComponent))
-class PHANTOMZEROACTION_API UDownSlideComponent : public UActorComponent
+class PHANTOMZEROACTION_API UDownSlideComponent : public UTraversalActionComponent
 {
     // UE 类反射代码生成宏
     GENERATED_BODY()
+    virtual void AbortTraversal() override { Finish(); }
+    virtual bool StartTraversal() override;
+
   public:
     // 构造函数：开启 Tick 能力但默认关闭 Tick，仅在触发速降时启用以节省空闲性能开销
     UDownSlideComponent();
@@ -134,8 +148,20 @@ class PHANTOMZEROACTION_API UDownSlideComponent : public UActorComponent
     FName Action;
 
     // 各阶段动作名到预烘焙轨道数据（FDownSlideMotion）的映射表，可在蓝图/编辑器中配置
-    UPROPERTY(EditAnywhere, Category = "DownSlide")
+    UPROPERTY(EditDefaultsOnly, Category="Traversal|Motion")
+    TObjectPtr<UDownSlideMotionProfile> MotionProfile;
+
+#if WITH_EDITORONLY_DATA
+    // Used only by Tools/TraversalAssets/Migrate.py when upgrading an old Blueprint.
+    UPROPERTY(EditDefaultsOnly, AdvancedDisplay, Category="Migration")
     TMap<FName, FDownSlideMotion> Motions;
+#endif
+
+    const TMap<FName, FDownSlideMotion>& GetMotions() const
+    {
+        static const TMap<FName, FDownSlideMotion> Empty;
+        return MotionProfile ? MotionProfile->Motions : Empty;
+    }
 
     // 底部单手滑降阶段预留的沿斜面滑行长度（厘米），对齐原版 PBZ GA_SpecialMove_DownSliding 的 OneHandLength = 500 cm
     UPROPERTY(EditAnywhere, Category = "DownSlide")
@@ -153,22 +179,13 @@ class PHANTOMZEROACTION_API UDownSlideComponent : public UActorComponent
     UPROPERTY(EditAnywhere, Category = "DownSlide")
     float StartBiteDrop = 60.f;
 
-    // 匕首刀刃视觉材质（默认由关卡构建脚本 BuildDownSlideCourse.py 自动配置）
-    UPROPERTY(EditAnywhere, Category = "DownSlide|Visual")
-    TObjectPtr<UMaterialInterface> BladeMaterial;
-
-    // 匕首刀柄与护手视觉材质（若为空则自动回退使用 BladeMaterial）
-    UPROPERTY(EditAnywhere, Category = "DownSlide|Visual")
-    TObjectPtr<UMaterialInterface> HiltMaterial;
-
-    // 刀刃刮擦岩石所迸发火星拖尾的自发光视觉材质
-    UPROPERTY(EditAnywhere, Category = "DownSlide|Visual")
-    TObjectPtr<UMaterialInterface> SparkMaterial;
 
     // 计算任意世界坐标点到当前激活滑降平面的有符号垂直距离（厘米；正值在岩壁外侧，负值在岩壁内部），供测试诊断与火星投影使用
     double SignedDistanceToActiveSurface(const FVector &WorldPoint) const;
 
   private:
+    UPROPERTY(Transient) TObjectPtr<class USurfaceContactComponent> ContactFX;
+
     // 解析单个带 "DownSlideWall" 标签的静态网格 Actor，根据局部包围盒与参考位置/朝向提取标准化的滑降面几何信息
     bool DescribeSurface(AActor *WallActor, const FVector &RefPos, const FVector &RefForward,
                          FDownSlideSurface &Out) const;
@@ -193,10 +210,6 @@ class PHANTOMZEROACTION_API UDownSlideComponent : public UActorComponent
     void BeginLanding(bool bFromJumpOut);
     // 结束整个速降流程：恢复碰撞、隐藏特效、摆正角色姿态、停止蒙太奇、恢复常规移动模式并关闭组件 Tick
     void Finish();
-    // 运行时基于引擎基础立方体动态创建挂载在右手插槽 hand_r 的匕首三件套以及世界空间火星拖尾网格
-    void CreateVisualProps();
-    // 按当前阶段切换匕首与火星可见性，并将右手位置投影至岩壁表面实时更新火星向上/向外飞溅的拖尾变换
-    void UpdateVisualProps(bool bShowDagger, bool bShowSparks, float Delta);
     // 开启或关闭角色胶囊体在移动时对目标岩壁 Actor 的碰撞忽略，防止贴壁手动定位时被物理碰撞弹开
     void SetIgnoredSurface(AActor *SurfaceActor, bool bIgnore);
 
@@ -206,14 +219,6 @@ class PHANTOMZEROACTION_API UDownSlideComponent : public UActorComponent
     UPROPERTY(Transient) TObjectPtr<UAnimMontage> Montage;
     // 当前被角色胶囊体临时忽略碰撞的岩壁 Actor，便于退出时成对恢复
     UPROPERTY(Transient) TObjectPtr<AActor> IgnoredSurface;
-    // 运行时动态创建的匕首刀刃静态网格组件（挂载于 hand_r）
-    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> BladeMesh;
-    // 运行时动态创建的匕首护手静态网格组件（挂载于 hand_r）
-    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> GuardMesh;
-    // 运行时动态创建的匕首刀柄静态网格组件（挂载于 hand_r）
-    UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> HiltMesh;
-    // 运行时动态创建的一组世界空间火星拖尾静态网格组件池（共 SparkCount 根）
-    UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> SparkMeshes;
 
     // 当前正在滑降的岩壁表面几何描述缓存
     FDownSlideSurface CurrentSurf;
@@ -221,10 +226,9 @@ class PHANTOMZEROACTION_API UDownSlideComponent : public UActorComponent
     EDownSlideEntryMode EntryMode = EDownSlideEntryMode::CliffEdge;
 
     float Clock = 0.f;        // 当前动作轨道的 120Hz 浮点采样时钟（每秒递增 120.0，对应 Samples 数组的连续索引）
-    float PrevSampleZ = 0.f;  // 上一帧采样到的根骨骼局部 Z 坐标，用于通过前后帧差值积分下滑斜长增量 dS
-    float SparkTimer = 0.f;   // 火星飞溅效果累计运行时间（秒），用于驱动多根火星错峰循环发射
     float InitialYaw = 0.f;   // 触发速降瞬间角色的初始世界偏航角（度）
     float InwardYaw = 0.f;    // 面朝岩壁内部（即 -HorizNormal 方向）的标准贴壁世界偏航角（度）
+    float PrevSampleZ = 0.f;
     float CurrentPitch = 0.f; // 角色当前实时世界俯仰角（度；贴合陡坡时为 -SlopeAngleDeg，落地后回正为 0°）
 
     // --- 入场阶段（Entering）空间参考帧缓存 ---

@@ -1,0 +1,16 @@
+#pragma once
+
+#include "NativeGameplayTags.h"
+
+namespace TraversalTags
+{
+    UE_DECLARE_GAMEPLAY_TAG_EXTERN(Active);
+    UE_DECLARE_GAMEPLAY_TAG_EXTERN(BlockTraversal);
+    UE_DECLARE_GAMEPLAY_TAG_EXTERN(BlockWeaponSwitch);
+    UE_DECLARE_GAMEPLAY_TAG_EXTERN(BlockInteract);
+    UE_DECLARE_GAMEPLAY_TAG_EXTERN(BlockMove);
+    UE_DECLARE_GAMEPLAY_TAG_EXTERN(BlockJump);
+    UE_DECLARE_GAMEPLAY_TAG_EXTERN(BlockDash);
+    UE_DECLARE_GAMEPLAY_TAG_EXTERN(Pole);
+    UE_DECLARE_GAMEPLAY_TAG_EXTERN(Ladder);
+}

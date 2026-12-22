@@ -1,5 +1,7 @@
 # 动作系统验证记录（14 项全量回归）
 
+> 这里保留重构前的实现与测试记录。当前能力、输入、资产归属和验证方法请读 [GAS 版本交接说明](TraversalGAS.md)。
+
 2026-12-06 · [返回八大系统架构全景](TraversalArchitecture.md) · [全景交互教程 HTML](../Traversal_Tutorial.html) · [首轮原始日志摘录](TraversalAudit.log.txt)
 
 ---

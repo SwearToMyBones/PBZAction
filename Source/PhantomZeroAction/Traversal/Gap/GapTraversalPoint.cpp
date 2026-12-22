@@ -6,14 +6,10 @@
 
 // 引入对应的类声明头文件（UE 规范要求 .cpp 第一行必须包含自身对应的 .h）
 #include "Traversal/Gap/GapTraversalPoint.h"
-// 引入绳索视觉组件头文件（复用其中的静态工具函数 AppendRing 来生成圆环实例变换）
-#include "Traversal/Gap/GapTetherComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 // 引入盒体组件头文件（用于配置 EntryArea 与 LandArea 的尺寸和碰撞属性）
 #include "Components/BoxComponent.h"
-// 引入静态网格体资源类（用于加载引擎内置的基础立方体网格）
 #include "Engine/StaticMesh.h"
-// 引入构造函数资源查找辅助工具 ConstructorHelpers::FObjectFinder
-#include "UObject/ConstructorHelpers.h"
 
 // 构造函数：搭建组件树并设置起跳区、落地区、抓钩点与锚点标识的默认空间布局
 AGapTraversalPoint::AGapTraversalPoint()
@@ -56,27 +52,13 @@ AGapTraversalPoint::AGapTraversalPoint()
     Marker->SetupAttachment(GrabPoint);
     // 禁用圆环装饰物的碰撞，防止阻挡角色或射线检测
     Marker->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-    // 在构造阶段静态查找并加载虚幻引擎内置的 100x100x100 cm 基础立方体网格资源
-    static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
-    // 将基础立方体设置为实例化组件使用的网格体（后续每个实例通过缩放拼接成环段）
-    Marker->SetStaticMesh(Cube.Object);
 }
 
-// 构造回调：每次在编辑器移动/修改属性或运行时构建该 Actor 时刷新锚点圆环几何体
 void AGapTraversalPoint::OnConstruction(const FTransform &Transform)
 {
-    // 调用父类 AActor 的默认构造逻辑
     Super::OnConstruction(Transform);
-    // 准备用于存放圆环各小段局部变换（旋转、位置、缩放）的临时数组
-    TArray<FTransform> Parts;
-    // 复用 UGapTetherComponent::AppendRing 生成一个由 20 根小柱体拼成的竖直正圆环：
-    //   中心 = 局部原点，环平面基轴 = RightVector 与 UpVector（即垂直于前进方向 +X 的 YZ 平面），
-    //   长宽直径 = 60cm x 60cm，环体粗细 = 7cm，分段数 = 20 边
-    UGapTetherComponent::AppendRing(Parts, FVector::ZeroVector, FVector::RightVector, FVector::UpVector, 60, 60, 7, 20);
-    // 清空旧的实例，避免反复构造时实例叠加堆积
     Marker->ClearInstances();
-    // 批量提交全部 20 个立方体实例（参数：变换数组、不返回索引、使用局部空间变换、不更新世界空间包围盒标志）
-    Marker->AddInstances(Parts, false, false, false);
+    Marker->AddInstance(FTransform(FRotator(90, 0, 0)));
 }
 
 // 判断给定的角色脚底世界坐标 Feet 是否处于入口检测盒体 EntryArea 内部

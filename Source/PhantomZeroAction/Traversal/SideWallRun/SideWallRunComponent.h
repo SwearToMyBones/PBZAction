@@ -8,6 +8,8 @@
 
 // 防止同一个头文件在单次编译单元中被重复包含
 #pragma once
+#include "Engine/DataAsset.h"
+#include "Abilities/TraversalActionComponent.h"
 // 引入虚幻引擎核心基础类型（FVector、FName、TArray、TMap、FMath 等）
 #include "CoreMinimal.h"
 // 引入 Actor 组件基类 UActorComponent 的声明
@@ -82,11 +84,23 @@ struct FSideRunWallInfo
 };
 
 // 侧墙跑组件类：归类于 Traversal 分组，并允许在蓝图编辑器中直接添加到 Actor 上
+UCLASS(BlueprintType)
+class PHANTOMZEROACTION_API USideWallRunMotionProfile : public UDataAsset
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(EditAnywhere, Category="Motion")
+    TMap<FName, FSideRunMotion> Motions;
+};
+
 UCLASS(ClassGroup = (Traversal), meta = (BlueprintSpawnableComponent))
-class PHANTOMZEROACTION_API USideWallRunComponent : public UActorComponent
+class PHANTOMZEROACTION_API USideWallRunComponent : public UTraversalActionComponent
 {
     // 虚幻反射系统必需宏，生成类的默认构造支持、反射元数据与父类型别名 Super
     GENERATED_BODY()
+    virtual void AbortTraversal() override { Finish(); }
+    virtual bool StartTraversal() override;
+
   public:
     // 构造函数：配置组件默认 Tick 属性（默认关闭 Tick，仅在动作激活期间开启）
     USideWallRunComponent();
@@ -116,7 +130,20 @@ class PHANTOMZEROACTION_API USideWallRunComponent : public UActorComponent
     // 当前所跑墙体位于角色哪一侧：-1 = 左侧墙，+1 = 右侧墙，0 = 无
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly) int32 WallSide = 0;
     // 动作名称到采样轨迹数据（FSideRunMotion）的映射表，在编辑器中配置各方向进墙/切墙/跳出数据
-    UPROPERTY(EditAnywhere) TMap<FName, FSideRunMotion> Motions;
+    UPROPERTY(EditDefaultsOnly, Category="Traversal|Motion")
+    TObjectPtr<USideWallRunMotionProfile> MotionProfile;
+
+#if WITH_EDITORONLY_DATA
+    // Used only by Tools/TraversalAssets/Migrate.py when upgrading an old Blueprint.
+    UPROPERTY(EditDefaultsOnly, AdvancedDisplay, Category="Migration")
+    TMap<FName, FSideRunMotion> Motions;
+#endif
+
+    const TMap<FName, FSideRunMotion>& GetMotions() const
+    {
+        static const TMap<FName, FSideRunMotion> Empty;
+        return MotionProfile ? MotionProfile->Motions : Empty;
+    }
 
   private:
     // 从墙体 Actor 的静态网格体包围盒解析出局部坐标系下的墙面描述信息（长度、法线、切向、左右侧等）

@@ -21,7 +21,7 @@
 // 引入玩家控制器头文件，用于控制镜头旋转、设置 ViewTarget 与注入模拟按键
 #include "GameFramework/PlayerController.h"
 // 引入模拟按键事件参数结构体头文件
-#include "InputKeyEventArgs.h"
+#include "Tests/TraversalTestInput.h"
 // 引入 Unreal 自动化测试框架核心头文件
 #include "Misc/AutomationTest.h"
 // 引入截图请求接口头文件（FScreenshotRequest）
@@ -167,8 +167,7 @@ class FRopeSwingRoute : public IAutomationLatentCommand
                    *Pawn->GetActorLocation().ToCompactString(), *Prompt.ToCompactString(), Frame);
             // 松开 W 并轻按一次 E 跳抓 1 号吊绳
             Key(EKeys::W, false);
-            Key(EKeys::E, true);
-            Key(EKeys::E, false);
+            TraversalTests::Tap(PC, EKeys::E);
             Phase = 2;
             return false;
         }
@@ -219,8 +218,7 @@ class FRopeSwingRoute : public IAutomationLatentCommand
             UE_LOG(LogTemp, Display, TEXT("ROPESWING_TRIGGER_2 at %s prompt %s Frame=%d"),
                    *Pawn->GetActorLocation().ToCompactString(), *Prompt.ToCompactString(), Frame);
             Key(EKeys::W, false);
-            Key(EKeys::E, true);
-            Key(EKeys::E, false);
+            TraversalTests::Tap(PC, EKeys::E);
             Phase = 4;
             return false;
         }

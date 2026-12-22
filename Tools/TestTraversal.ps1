@@ -4,6 +4,10 @@ param(
     [string[]]$Cases = @(
         'Migration',
         'LadderInterrupt',
+        'AbilityCancel',
+        'ActionOwnership',
+        'FlowLadder',
+        'FlowWall',
         'PlayCourse',
         'PlayLadder',
         'ExtendedLadder',

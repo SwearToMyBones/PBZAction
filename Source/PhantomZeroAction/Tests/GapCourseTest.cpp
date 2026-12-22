@@ -31,7 +31,7 @@
 // 引入玩家控制器头文件，用于视角控制与注入模拟按键
 #include "GameFramework/PlayerController.h"
 // 引入模拟按键事件参数结构体头文件
-#include "InputKeyEventArgs.h"
+#include "Tests/TraversalTestInput.h"
 // 引入 Unreal 自动化测试框架核心头文件
 #include "Misc/AutomationTest.h"
 // 引入截图请求接口头文件（FScreenshotRequest）
@@ -193,8 +193,7 @@ class FGapRoute : public IAutomationLatentCommand
                 Point->LandArea->SetRelativeLocation(Saved);
             }
             // 模拟轻按一次 E 键发起飞索跨沟，并记录起始时间戳 Started 用于精确校验总耗时
-            Key(EKeys::E, true);
-            Key(EKeys::E, false);
+            TraversalTests::Tap(PC, EKeys::E);
             Started = Now;
             UE_LOG(LogTemp, Display, TEXT("GAP_START %d frame %d"), Route, Frame);
             break;

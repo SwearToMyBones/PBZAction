@@ -114,6 +114,11 @@ ALadderActor *ULadderTraversalComponent::FindInteraction(bool &bTop, int32 &Sele
 // 尝试与附近梯子开始交互并播放对应的入梯动画
 bool ULadderTraversalComponent::TryInteract()
 {
+    return RequestTraversal();
+}
+
+bool ULadderTraversalComponent::StartTraversal()
+{
     // 准备接收顶部标志与背面侧向标志
     bool bTop = false;
     int32 SelectedSide = 0;
@@ -467,4 +472,5 @@ void ULadderTraversalComponent::Release()
     SetComponentTickEnabled(GroundCameraArm.IsSet());
     // 恢复常规移动组件的下落/接地检测模式（MOVE_Falling）
     Character->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+    CompleteTraversal();
 }

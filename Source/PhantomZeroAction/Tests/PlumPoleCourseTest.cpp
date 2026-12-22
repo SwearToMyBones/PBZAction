@@ -26,7 +26,7 @@
 // 引入世界对象头文件，用于读取游戏时间 GetTimeSeconds()
 #include "Engine/World.h"
 // 引入模拟输入按键事件参数结构体（FInputKeyEventArgs）头文件
-#include "InputKeyEventArgs.h"
+#include "Tests/TraversalTestInput.h"
 // 引入截图请求接口（FScreenshotRequest）头文件，支持录制测试过程帧序列
 #include "UnrealClient.h"
 
@@ -141,8 +141,7 @@ class FPlayPoleCourse : public IAutomationLatentCommand
                 if (TogglePhase == 2)
                     return true;
                 // 模拟一次完整的 H 键按下与抬起，触发形态切换
-                PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::H, IE_Pressed, 1));
-                PC->InputKey(FInputKeyEventArgs::CreateSimulated(EKeys::H, IE_Released, 0));
+                TraversalTests::Tap(PC, EKeys::H);
                 // 等待 0.8 秒让切换过渡动画稳定后再验证下一轮 TogglePhase
                 NextTime = Now + 0.8f;
                 // 推进切换轮次计数

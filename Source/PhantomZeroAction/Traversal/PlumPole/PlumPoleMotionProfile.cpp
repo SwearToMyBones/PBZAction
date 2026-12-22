@@ -7,6 +7,8 @@
 #if WITH_EDITOR
 // 引入 UE5 动画数据控制器接口，用于通知导入轨道构建完成
 #include "Animation/AnimData/IAnimationDataController.h"
+#include "Animation/AnimData/IAnimationDataModel.h"
+#include "Curves/RichCurve.h"
 // 引入动画蓝图类定义，用于遍历其中的动画图表
 #include "Animation/AnimBlueprint.h"
 // 引入编辑器通用图表类 UEdGraph
@@ -96,6 +98,25 @@ void UPlumPoleMotionProfile::FinalizeImportedTracks(UAnimSequence *Sequence)
     // 若动画序列有效，调用其控制器的 NotifyPopulated() 触发内部轨道验证与重建
     if (Sequence)
         Sequence->GetController().NotifyPopulated();
+}
+
+void UPlumPoleMotionProfile::SetFloatCurveKeys(UAnimSequence *Sequence, FName CurveName, const TArray<float> &Times, const TArray<float> &Values)
+{
+    if (!Sequence || Times.IsEmpty() || Times.Num() != Values.Num())
+        return;
+    IAnimationDataController &Ctrl = Sequence->GetController();
+    const FAnimationCurveIdentifier CurveId(CurveName, ERawCurveTrackTypes::RCT_Float);
+    if (!Sequence->GetDataModel() || !Sequence->GetDataModel()->FindCurve(CurveId))
+    {
+        Ctrl.AddCurve(CurveId, AACF_Editable, false);
+    }
+    TArray<FRichCurveKey> Keys;
+    Keys.Reserve(Times.Num());
+    for (int32 i = 0; i < Times.Num(); ++i)
+    {
+        Keys.Add(FRichCurveKey(Times[i], Values[i]));
+    }
+    Ctrl.SetCurveKeys(CurveId, Keys, false);
 }
 // 结束编辑器条件编译块
 #endif

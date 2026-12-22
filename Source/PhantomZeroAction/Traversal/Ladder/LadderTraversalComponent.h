@@ -1,5 +1,6 @@
 // 防止头文件在同一次编译中被重复包含
 #pragma once
+#include "Abilities/TraversalActionComponent.h"
 
 // 引入虚幻引擎核心基础头文件
 #include "CoreMinimal.h"
@@ -35,10 +36,13 @@ enum class ELadderState : uint8
 
 // 梯子攀爬控制组件：挂载在 ACharacter 上，负责梯子交互检测、多方向上下梯、逐档攀爬同步、提前停降及相机臂平滑调节
 UCLASS(ClassGroup = (Traversal), meta = (BlueprintSpawnableComponent))
-class PHANTOMZEROACTION_API ULadderTraversalComponent : public UActorComponent
+class PHANTOMZEROACTION_API ULadderTraversalComponent : public UTraversalActionComponent
 {
     // 展开 UHT 反射与序列化样板代码
     GENERATED_BODY()
+    virtual void AbortTraversal() override { Release(); }
+    virtual bool StartTraversal() override;
+
   public:
     // 构造函数：开启 Tick 能力但默认关闭，上梯及相机臂恢复期间才启用 Tick
     ULadderTraversalComponent();

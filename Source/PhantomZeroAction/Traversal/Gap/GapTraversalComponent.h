@@ -8,6 +8,7 @@
 
 // 防止同一个头文件在单次编译单元中被重复包含
 #pragma once
+#include "Abilities/TraversalActionComponent.h"
 
 // 引入虚幻引擎核心基础类型
 #include "CoreMinimal.h"
@@ -39,10 +40,13 @@ enum class EGapPhase : uint8 { Idle, Start, Flight, Landing };
 
 // 沟壑跨越组件类：归类于 Traversal 分组，可在蓝图编辑器中添加到角色上
 UCLASS(ClassGroup=(Traversal), meta=(BlueprintSpawnableComponent))
-class PHANTOMZEROACTION_API UGapTraversalComponent : public UActorComponent
+class PHANTOMZEROACTION_API UGapTraversalComponent : public UTraversalActionComponent
 {
     // 虚幻类反射宏
     GENERATED_BODY()
+    virtual void AbortTraversal() override { Finish(); }
+    virtual bool StartTraversal() override;
+
   public:
     // 构造函数：配置组件支持 Tick 且初始关闭 Tick
     UGapTraversalComponent();

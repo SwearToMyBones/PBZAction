@@ -3,7 +3,6 @@
 // 功能概述：
 //   UDownSlideComponent 峭壁/陡坡插刃速降组件的完整运行时实现。
 //   主要涵盖以下五大模块：
-//     1. 生命周期与视觉道具：动态构建挂载于右手（hand_r）的匕首模型与世界空间火星拖尾池，并按帧投影到岩面迸发火花。
 //     2. 岩壁几何解析与触发筛选：从带 "DownSlideWall" 标签的静态网格解析正交斜面坐标系，区分悬崖顶缘（CliffEdge）与对面高台（OppositeWall）两种入场方式。
 //     3. 120Hz 预烘焙轨道采样与动态蒙太奇同步：冻结动画自动播放，由采样时钟手动驱动蒙太奇帧位置与根位移积分。
 //     4. 完整状态机驱动：Entering（迈步/飞跃/入刃）-> TwoHands -> Switching -> OneHand -> Landing（着陆扭曲对齐或高空跳出自由落体）。
@@ -14,6 +13,7 @@
 #include "Traversal/DownSlide/DownSlideComponent.h"
 // 引入遍历动作协调器，用于查询当前角色是否已处于其它遍历动作互斥状态以及检测玩家移动输入
 #include "Core/TraversalCoordinatorComponent.h"
+#include "Presentation/TraversalEffectComponent.h"
 // 引入动画实例基类，用于播放动态蒙太奇并手动控制播放位置与播放速率
 #include "Animation/AnimInstance.h"
 // 引入动画蒙太奇类，管理运行时动态创建的临时动作片段
@@ -24,9 +24,7 @@
 #include "Components/CapsuleComponent.h"
 // 引入骨骼网格体组件，用于获取 AnimInstance、右手插槽 hand_r 世界坐标以及设置 Tick 先后依赖
 #include "Components/SkeletalMeshComponent.h"
-// 引入静态网格体组件，用于读取岩壁局部包围盒以及动态创建匕首和火星模型
 #include "Components/StaticMeshComponent.h"
-// 引入静态网格资产类，用于加载引擎内置的基础立方体网格
 #include "Engine/StaticMesh.h"
 // 引入世界上下文类，用于发起场景射线检测（LineTraceSingleByChannel）与 Actor 遍历
 #include "Engine/World.h"
@@ -36,7 +34,6 @@
 #include "GameFramework/Character.h"
 // 引入角色移动组件，用于查询是否在地面、禁用/恢复移动模式及设置高空跳出初速度
 #include "GameFramework/CharacterMovementComponent.h"
-// 引入材质基类接口，用于为动态创建的匕首和火星组件赋予自定义材质
 #include "Materials/MaterialInterface.h"
 
 // 匿名命名空间：仅在当前编译单元（本 .cpp 文件）内可见的内部常量与纯数学辅助函数
@@ -46,8 +43,6 @@ namespace
 constexpr float DefaultLandTriggerHeight = 140.3f;
 // 双手切单手（Switch）过渡动画本身大约消耗的下坠斜长（377 cm），用于倒推开始切换的触发高度
 constexpr float DefaultSwitchDrop = 377.0f;
-// 世界空间火星拖尾静态网格池的数量（同时循环复用 8 根火星拉丝）
-constexpr int32 SparkCount = 8;
 
 // 四次方缓入缓出曲线（Ease-In-Out Quartic）：将归一化时间 T ∈ [0, 1] 映射为“极慢起步 -> 急剧加速 -> 急剧减速 -> 平稳停住”的权重
 float QuarticInOut(float T)
@@ -72,7 +67,6 @@ UDownSlideComponent::UDownSlideComponent()
     PrimaryComponentTick.bStartWithTickEnabled = false;
 }
 
-// 游戏开始生命周期回调：初始化角色引用、建立严格的 Tick 先后依赖链并预生成匕首与火星道具
 void UDownSlideComponent::BeginPlay()
 {
     // 调用父类 UActorComponent::BeginPlay() 完成基础组件初始化
@@ -83,182 +77,16 @@ void UDownSlideComponent::BeginPlay()
     AddTickPrerequisiteComponent(Pawn->GetCharacterMovement());
     // 设定 Tick 顺序：角色骨骼网格体必须在本组件之后 Tick，确保本帧刚更新完蒙太奇进度和角色位姿后，骨骼姿态与 hand_r 插槽立即在同一帧更新（消除 1 帧滞后）
     Pawn->GetMesh()->AddTickPrerequisiteComponent(this);
-    // 动态创建并挂接匕首三件套与火星拖尾模型（初始全部隐藏）
-    CreateVisualProps();
+    ContactFX = Pawn->FindComponentByClass<USurfaceContactComponent>();
 }
 
-// 组件结束/销毁生命周期回调：确保安全退出速降并释放所有动态创建的静态网格组件
 void UDownSlideComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
-    // 若销毁时仍处于速降激活状态，先执行完整退出清理（恢复碰撞、移动模式等）
     if (Active())
         Finish();
-    // 依次检查有效性并销毁匕首刀刃、护手、刀柄三个动态静态网格组件
-    if (IsValid(BladeMesh))
-        BladeMesh->DestroyComponent();
-    if (IsValid(GuardMesh))
-        GuardMesh->DestroyComponent();
-    if (IsValid(HiltMesh))
-        HiltMesh->DestroyComponent();
-    // 遍历销毁世界空间火星拖尾池中的全部动态网格组件
-    for (auto &Spark : SparkMeshes)
-    {
-        if (IsValid(Spark))
-            Spark->DestroyComponent();
-    }
-    // 清空火星组件指针数组
-    SparkMeshes.Empty();
-    // 调用父类 EndPlay 完成最终收尾
     Super::EndPlay(Reason);
 }
 
-// 运行时程序化创建匕首视觉模型（挂载于右手 hand_r）以及火星飞溅拖尾组件池
-void UDownSlideComponent::CreateVisualProps()
-{
-    // 若角色或骨骼网格体尚未就绪，则直接跳过创建
-    if (!Pawn || !Pawn->GetMesh())
-        return;
-
-    // 加载引擎内置的 100×100×100 cm 标准基础立方体静态网格（后续通过非均匀缩放拼出刀柄、护手、刀刃和细长火星）
-    UStaticMesh *Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-    if (!Cube)
-        return;
-
-    // 局部辅助 Lambda：创建一个挂载到角色右手骨骼插槽 hand_r 上的无碰撞静态网格部件并默认隐藏
-    const auto MakeHandPart = [&](const TCHAR *Name, const FVector &RelLoc, const FRotator &RelRot,
-                                  const FVector &RelScale, UMaterialInterface *Mat) -> UStaticMeshComponent * {
-        // 以 Pawn 为 Outer 动态实例化静态网格组件，指定可读组件名称便于调试观察
-        auto *Comp = NewObject<UStaticMeshComponent>(Pawn, Name);
-        // 赋予引擎基础立方体网格
-        Comp->SetStaticMesh(Cube);
-        // 彻底关闭物理碰撞，纯作视觉表现道具
-        Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        // 关闭动态阴影投射以减少小道具阴影伪影与渲染开销
-        Comp->SetCastShadow(false);
-        // 设置相对于 hand_r 插槽的局部偏移位置（单位：cm）
-        Comp->SetRelativeLocation(RelLoc);
-        // 设置相对于 hand_r 插槽的局部旋转角度
-        Comp->SetRelativeRotation(RelRot);
-        // 设置相对于 hand_r 插槽的非均匀缩放（Cube 默认边长 100 cm，故缩放 0.01 对应 1 cm）
-        Comp->SetRelativeScale3D(RelScale);
-        // 若传入了有效材质，则覆盖第 0 号材质槽
-        if (Mat)
-            Comp->SetMaterial(0, Mat);
-        // 将部件附着到角色骨骼网格体的右手骨骼插槽 "hand_r" 上，随手部动画同步运动
-        Comp->SetupAttachment(Pawn->GetMesh(), TEXT("hand_r"));
-        // 动态创建的组件必须显式调用 RegisterComponent() 才会注册到场景并参与渲染
-        Comp->RegisterComponent();
-        // 初始隐藏该部件（第二个参数 true 表示递归应用到子组件）
-        Comp->SetVisibility(false, true);
-        return Comp;
-    };
-
-    // 匕首装配布局：紧贴右手 hand_r 掌心，刀刃沿手部局部 -Z 轴向下刺出并直扎岩壁
-    // （与原版 PBZ 的 WeaponParticle hand_r 偏移 (0, 0, -30) 及 UE5 Manny 重定向骨骼朝向完全一致）
-    // 刀柄：位于掌心偏 +Z（4.5 cm），尺寸约 2.6 × 2.6 × 15 cm；若未配刀柄材质则回退使用刀刃材质
-    HiltMesh = MakeHandPart(TEXT("DownSlideDaggerHilt"), FVector(0.f, 0.8f, 4.5f), FRotator::ZeroRotator,
-                            FVector(0.026f, 0.026f, 0.15f), HiltMaterial ? HiltMaterial.Get() : BladeMaterial.Get());
-    // 护手（刀格）：位于刀柄与刀刃交界处（-3.5 cm），尺寸约 3.8 × 11 × 2.0 cm，横向挡在掌底
-    GuardMesh = MakeHandPart(TEXT("DownSlideDaggerGuard"), FVector(0.f, 0.8f, -3.5f), FRotator::ZeroRotator,
-                             FVector(0.038f, 0.11f, 0.020f), HiltMaterial ? HiltMaterial.Get() : BladeMaterial.Get());
-    // 刀刃：沿 hand_r 局部 -Z 向下延伸（中心位于 -21.5 cm），尺寸约 3.8 × 1.2 × 36 cm，形成锋利扁平短刃
-    BladeMesh = MakeHandPart(TEXT("DownSlideDaggerBlade"), FVector(0.f, 0.8f, -21.5f), FRotator::ZeroRotator,
-                             FVector(0.038f, 0.012f, 0.36f), BladeMaterial.Get());
-
-    // 预分配并创建 SparkCount（8 个）世界空间火星拖尾组件，运行时动态定位到刀刃刮擦岩壁的精确切点处
-    SparkMeshes.Reserve(SparkCount);
-    for (int32 I = 0; I < SparkCount; ++I)
-    {
-        // 创建匿名静态网格组件作为单根火星拉丝
-        auto *Spark = NewObject<UStaticMeshComponent>(Pawn);
-        // 复用基础立方体，后续按飞行方向拉长压细成火星光条
-        Spark->SetStaticMesh(Cube);
-        // 关闭碰撞与阴影
-        Spark->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Spark->SetCastShadow(false);
-        // 启用世界绝对坐标/旋转/缩放：使火星虽然挂在 RootComponent 下受生命周期管理，但变换完全脱离角色朝向独立控制
-        Spark->SetUsingAbsoluteLocation(true);
-        Spark->SetUsingAbsoluteRotation(true);
-        Spark->SetUsingAbsoluteScale(true);
-        // 赋予高亮火星材质
-        if (SparkMaterial)
-            Spark->SetMaterial(0, SparkMaterial);
-        // 挂接到角色根组件，注册并默认隐藏
-        Spark->SetupAttachment(Pawn->GetRootComponent());
-        Spark->RegisterComponent();
-        Spark->SetVisibility(false, true);
-        // 加入火星组件对象池数组
-        SparkMeshes.Add(Spark);
-    }
-}
-
-// 每帧刷新匕首显隐状态，并在启用火星时计算刀刃与岩壁的精确接触点与 8 根火星的高速飞溅轨迹
-void UDownSlideComponent::UpdateVisualProps(bool bShowDagger, bool bShowSparks, float Delta)
-{
-    // 同步控制匕首刀刃、护手、刀柄三部件的可见性
-    if (IsValid(BladeMesh))
-        BladeMesh->SetVisibility(bShowDagger, true);
-    if (IsValid(GuardMesh))
-        GuardMesh->SetVisibility(bShowDagger, true);
-    if (IsValid(HiltMesh))
-        HiltMesh->SetVisibility(bShowDagger, true);
-
-    // 若当前阶段不需要火星（如尚未插壁或已拔刃落地），或角色/骨骼无效，则立刻隐藏全部火星并提前返回
-    if (!bShowSparks || !Pawn || !Pawn->GetMesh())
-    {
-        for (auto &Spark : SparkMeshes)
-        {
-            if (IsValid(Spark))
-                Spark->SetVisibility(false, true);
-        }
-        return;
-    }
-
-    // 推进火星效果累计计时器（秒）
-    SparkTimer += Delta;
-    // 读取右手插槽 "hand_r" 当前帧的实时世界坐标
-    const FVector HandWorld = Pawn->GetMesh()->GetSocketLocation(TEXT("hand_r"));
-    // 计算右手位置到当前滑降平面的有符号垂直距离（正值表示在岩面外侧，负值表示在岩面内侧）
-    const double SignedDist = SignedDistanceToActiveSurface(HandWorld);
-    // 将右手沿岩壁外法线正交投影到紧贴岩壁外侧 2 cm 处的精确表面点，确保火星直接从刀刃切入岩石的刮擦点喷涌而出
-    const FVector ContactPoint = HandWorld - CurrentSurf.SurfaceNormal * (SignedDist - 2.0);
-
-    // 逐根更新 8 条火星拖尾的生命周期、飞溅方向、位置与拉丝尺寸
-    for (int32 I = 0; I < SparkMeshes.Num(); ++I)
-    {
-        auto *Spark = SparkMeshes[I].Get();
-        if (!IsValid(Spark))
-            continue;
-        // 为第 I 根火星生成确定性的快速循环进度 Cycle ∈ [0, 1)：
-        // 每根火星拥有不同的循环频率（7.5 + 1.15*I 次/秒）和错开的初始相位（0.137*I），避免同步闪烁显得呆板
-        const float Cycle = FMath::Frac(SparkTimer * (7.5f + I * 1.15f) + I * 0.137f);
-        // 计算沿峭壁横向（LatAxis）的扇形散射偏移：按索引均匀向左右展开，并叠加高频正弦微抖动增强自然感
-        const float AngleSpread = (float(I) - 3.5f) * 0.20f + FMath::Sin(SparkTimer * 25.f + I * 3.1f) * 0.10f;
-        // 合成火星飞溅单位方向向量：
-        //   - UpAxis（权重约 0.88 ± 0.12）：角色高速向下滑降，火星相对刀尖猛烈向上喷射；
-        //   - SurfaceNormal（权重 0.30 + 0.28*Cycle）：随飞行进程逐渐向岩壁外侧弹开；
-        //   - LatAxis（权重 AngleSpread）：左右呈扇形散射
-        const FVector StreakDir = (CurrentSurf.UpAxis * (0.88f + 0.12f * FMath::Cos(I * 2.1f)) +
-                                   CurrentSurf.SurfaceNormal * (0.30f + 0.28f * Cycle) +
-                                   CurrentSurf.LatAxis * AngleSpread)
-                                      .GetSafeNormal();
-        // 计算本根火星沿飞行方向已飞出的距离：从起始 5 cm 快速冲出至约 57 / 73 / 89 cm（按 I % 3 分三档射程）
-        const float Travel = 5.f + Cycle * (52.f + (I % 3) * 16.f);
-        // 算出火星中心当前世界坐标
-        const FVector Pos = ContactPoint + StreakDir * Travel;
-        // 随生命周期从 22 cm 拉丝逐渐衰减缩短到 7 cm，粗细从 1.6 cm 变细到 0.8 cm，模拟火星飞散冷却消逝
-        const float Length = FMath::Lerp(0.22f, 0.07f, Cycle);
-        const float Thick = FMath::Lerp(0.016f, 0.008f, Cycle);
-        // 设置火星世界位置与朝向（StreakDir.Rotation() 使立方体局部 X 轴对准飞行方向，配合 X 轴缩放 Length 形成光条）
-        Spark->SetWorldLocationAndRotation(Pos, StreakDir.Rotation());
-        Spark->SetWorldScale3D(FVector(Length, Thick, Thick));
-        // 显示当前火星光条
-        Spark->SetVisibility(true, true);
-    }
-}
-
-// 计算任意世界空间坐标点到当前激活滑降平面的有符号垂直距离（单位：cm）
-// 原理：平面点法式方程 d = (P - P0) · N，其中 N 为单位外法线；d > 0 在岩壁外侧，d = 0 在表面上，d < 0 穿透进岩壁内
 double UDownSlideComponent::SignedDistanceToActiveSurface(const FVector &WorldPoint) const
 {
     return FVector::DotProduct(WorldPoint - CurrentSurf.TopFaceCenter, CurrentSurf.SurfaceNormal);
@@ -393,8 +221,8 @@ bool UDownSlideComponent::FindSurface(FDownSlideSurface &OutSurf, EDownSlideEntr
         !Pawn->GetCharacterMovement()->IsMovingOnGround())
         return false;
     // 数据完整性检查：至少需要配置 Start / TwoHands / OneHand / Land 四条核心预烘焙轨道（Switch 轨道可选）
-    if (!Motions.Contains(TEXT("Start")) || !Motions.Contains(TEXT("TwoHands")) ||
-        !Motions.Contains(TEXT("OneHand")) || !Motions.Contains(TEXT("Land")))
+    if (!GetMotions().Contains(TEXT("Start")) || !GetMotions().Contains(TEXT("TwoHands")) ||
+        !GetMotions().Contains(TEXT("OneHand")) || !GetMotions().Contains(TEXT("Land")))
         return false;
 
     // 计算角色胶囊体半高、中心世界坐标、脚底世界坐标以及水平面朝单位方向向量
@@ -505,7 +333,7 @@ bool UDownSlideComponent::FindPrompt(FVector &OutAnchor) const
 bool UDownSlideComponent::PlayClip(FName Clip, float BlendIn, bool bLoop)
 {
     // 从配置表中查找目标轨道，并获取角色骨骼网格体的动画实例
-    const auto *Track = Motions.Find(Clip);
+    const auto *Track = GetMotions().Find(Clip);
     auto *Anim = Pawn ? Pawn->GetMesh()->GetAnimInstance() : nullptr;
     // 轨道、动画资产、采样数据（至少 2 帧以便插值）以及动画实例均必须有效
     if (!Track || !Track->Animation || Track->Samples.Num() < 2 || !Anim)
@@ -600,6 +428,11 @@ void UDownSlideComponent::SetIgnoredSurface(AActor *SurfaceActor, bool bIgnore)
 // 尝试触发峭壁速降：筛选目标表面、计算起跳点与贴壁点坐标、接管移动控制权并切入 Entering 状态
 bool UDownSlideComponent::TryInteract()
 {
+    return RequestTraversal();
+}
+
+bool UDownSlideComponent::StartTraversal()
+{
     // 仅允许角色有效且处于 Idle 空闲态时触发
     if (!Pawn || State != EDownSlideState::Idle)
         return false;
@@ -623,12 +456,10 @@ bool UDownSlideComponent::TryInteract()
     SlideLat = Lat;
     GroundSlopeS = ProbeSlopeGroundS(Surf, Lat);
 
-    // 记录起跳瞬间的脚底世界坐标、初始朝向、面朝岩壁内部的目标偏航角（-HorizNormal 方向），并归零俯仰与火星计时
     StartRootWorld = Pawn->GetActorLocation() - FVector::UpVector * Half;
     InitialYaw = Pawn->GetActorRotation().Yaw;
     InwardYaw = (-Surf.HorizNormal).Rotation().Yaw;
     CurrentPitch = 0.f;
-    SparkTimer = 0.f;
 
     // 计算首次贴壁入刃深度上限：在地面上方至少保留 320 cm 余量，但不小于最小贴壁深度 StartWarpDrop
     const double MaxAttachS = FMath::Max(double(StartWarpDrop), GroundSlopeS - 320.0);
@@ -687,10 +518,10 @@ bool UDownSlideComponent::TryInteract()
     // 立刻清空角色当前速度并禁用 CharacterMovementComponent（切为 MOVE_None），由本组件完全接管角色位移与旋转
     Pawn->GetCharacterMovement()->StopMovementImmediately();
     Pawn->GetCharacterMovement()->DisableMovement();
-    // 开启本组件每帧 Tick，状态机切入 Entering，并确保入场迈步初始瞬间匕首与火星处于隐藏态
     SetComponentTickEnabled(true);
     State = EDownSlideState::Entering;
-    UpdateVisualProps(false, false, 0.f);
+    if (ContactFX)
+        ContactFX->SetEmitting(false);
     return true;
 }
 
@@ -725,7 +556,7 @@ void UDownSlideComponent::BeginTwoHands()
         return;
     }
     // 情况 3：剩余斜长刚好进入切手区间且配置了 Switch 轨道，直接开始双手切单手过渡
-    if (RemainingS <= SwitchTriggerS && Motions.Contains(TEXT("Switch")))
+    if (RemainingS <= SwitchTriggerS && GetMotions().Contains(TEXT("Switch")))
     {
         BeginSwitch();
         return;
@@ -743,7 +574,7 @@ void UDownSlideComponent::BeginTwoHands()
 void UDownSlideComponent::BeginSwitch()
 {
     // 若未配置可选的 "Switch" 过渡轨道，则无停顿直接进入单手滑降
-    if (!Motions.Contains(TEXT("Switch")))
+    if (!GetMotions().Contains(TEXT("Switch")))
     {
         BeginOneHand();
         return;
@@ -773,7 +604,7 @@ void UDownSlideComponent::BeginOneHand()
 void UDownSlideComponent::BeginLanding(bool bFromJumpOut)
 {
     // 查找并单次播放 "Land" 落地轨道，无效或播放失败则直接退出速降
-    const auto *Track = Motions.Find(TEXT("Land"));
+    const auto *Track = GetMotions().Find(TEXT("Land"));
     if (!Track || Track->Samples.Num() < 2 || !PlayClip(TEXT("Land"), 0.08f, false))
     {
         Finish();
@@ -854,7 +685,7 @@ void UDownSlideComponent::TickComponent(float Delta, ELevelTick Type, FActorComp
     }
 
     // 查找当前动作对应的预烘焙轨道，校验其至少包含 2 帧采样数据
-    const auto *Track = Motions.Find(Action);
+    const auto *Track = GetMotions().Find(Action);
     if (!Track || Track->Samples.Num() < 2)
     {
         Finish();
@@ -976,10 +807,8 @@ void UDownSlideComponent::TickComponent(float Delta, ELevelTick Type, FActorComp
         const FVector ActorUp = ActorRot.RotateVector(FVector::UpVector);
         Pawn->SetActorLocationAndRotation(RootPos + ActorUp * Half, ActorRot, false);
 
-        // 特效时机控制：0.42s 起跳拔刀显示匕首；0.96s 贴壁落刃瞬间开启岩壁摩擦火星
-        const bool bShowBlade = S.SourceTime >= 0.42f;
-        const bool bShowSparks = S.SourceTime >= 0.96f;
-        UpdateVisualProps(bShowBlade, bShowSparks, Delta);
+        if (ContactFX)
+            ContactFX->SetEmitting(S.SourceTime >= 0.96f);
 
         // 入场轨道播放完毕后，按剩余峭壁高度转入双手滑降（或智能跳至切手/单手/落地）
         if (Clock >= float(LastIdx))
@@ -1034,8 +863,8 @@ void UDownSlideComponent::TickComponent(float Delta, ELevelTick Type, FActorComp
         const FRotator ActorRot(CurrentPitch, InwardYaw, 0.f);
         const FVector ActorUp = ActorRot.RotateVector(FVector::UpVector);
         Pawn->SetActorLocationAndRotation(RootPos + ActorUp * Half, ActorRot, false);
-        // 整个贴壁滑降期间全程显示手中匕首并持续从切壁点迸发摩擦火星
-        UpdateVisualProps(true, true, Delta);
+        if (ContactFX)
+            ContactFX->SetEmitting(true);
 
         // 状态转移检查 1（最高优先级）：剩余高度达到底部落地触发线，立刻切入蹬壁落地
         if (RemainingS <= double(DefaultLandTriggerHeight))
@@ -1129,8 +958,8 @@ void UDownSlideComponent::TickComponent(float Delta, ELevelTick Type, FActorComp
         FHitResult Hit;
         Pawn->SetActorLocationAndRotation(RootPos + ActorUp * Half, ActorRot, bSweep, &Hit);
 
-        // 特效收尾：一旦拔刀离壁立即熄灭火星（false），并在 0.65s 时收起匕首，保证双脚落地前完成收刃
-        UpdateVisualProps(S.SourceTime < 0.65f, false, Delta);
+        if (ContactFX)
+            ContactFX->SetEmitting(false);
 
         // 退出条件 1（高空主动跳出）：在动画 0.762s 处结束速降，切回常规自由落体并赋予向外 280 cm/s、向下 -240 cm/s 的脱壁初速度
         if (!bWarpToGround && S.SourceTime >= 0.762f)
@@ -1164,9 +993,9 @@ void UDownSlideComponent::Finish()
     // 恢复角色胶囊体对所滑岩壁的正常物理碰撞并清空缓存引用
     SetIgnoredSurface(IgnoredSurface, false);
     IgnoredSurface = nullptr;
-    // 清空当前滑降表面几何缓存，并彻底隐藏匕首与全部火星模型
     CurrentSurf = FDownSlideSurface();
-    UpdateVisualProps(false, false, 0.f);
+    if (ContactFX)
+        ContactFX->SetEmitting(false);
 
     if (Pawn)
     {
@@ -1190,4 +1019,5 @@ void UDownSlideComponent::Finish()
     CurrentPitch = 0.f;
     State = EDownSlideState::Idle;
     SetComponentTickEnabled(false);
+    CompleteTraversal();
 }

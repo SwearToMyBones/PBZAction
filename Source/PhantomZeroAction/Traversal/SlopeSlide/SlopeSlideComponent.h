@@ -11,6 +11,8 @@
 
 // 防止头文件被重复包含
 #pragma once
+#include "Engine/DataAsset.h"
+#include "Abilities/TraversalActionComponent.h"
 // 引入 UE5 核心最小头文件（基础类型、容器 TArray/TMap、数学库、TObjectPtr 等）
 #include "CoreMinimal.h"
 // 引入 UActorComponent 基类头文件（本类作为可挂载到角色身上的 Actor 组件）
@@ -76,11 +78,22 @@ struct FSlopeSlideMotion
 };
 
 // 滑沙行为组件类；归入 Traversal 组件分组，并支持在蓝图编辑器组件树中直接添加
+UCLASS(BlueprintType)
+class PHANTOMZEROACTION_API USlopeSlideMotionProfile : public UDataAsset
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(EditAnywhere, Category="Motion")
+    TMap<FName, FSlopeSlideMotion> Motions;
+};
+
 UCLASS(ClassGroup = (Traversal), meta = (BlueprintSpawnableComponent))
-class PHANTOMZEROACTION_API USlopeSlideComponent : public UActorComponent
+class PHANTOMZEROACTION_API USlopeSlideComponent : public UTraversalActionComponent
 {
     // UE 类反射系统宏
     GENERATED_BODY()
+    virtual void AbortTraversal() override { Finish(); }
+
   public:
     // 构造函数：开启组件 Tick 以便在空闲时自动监测赛道进入条件
     USlopeSlideComponent();
@@ -115,19 +128,30 @@ class PHANTOMZEROACTION_API USlopeSlideComponent : public UActorComponent
     float LateralOffset = 0.f;
 
     // 动作名称到烘焙轨道数据的映射表（在角色蓝图或构建脚本中填入各个滑沙阶段动作资产与采样点）
-    UPROPERTY(EditAnywhere, Category = "SlopeSlide")
+    UPROPERTY(EditDefaultsOnly, Category="Traversal|Motion")
+    TObjectPtr<USlopeSlideMotionProfile> MotionProfile;
+
+#if WITH_EDITORONLY_DATA
+    // Used only by Tools/TraversalAssets/Migrate.py when upgrading an old Blueprint.
+    UPROPERTY(EditDefaultsOnly, AdvancedDisplay, Category="Migration")
     TMap<FName, FSlopeSlideMotion> Motions;
+#endif
+
+    const TMap<FName, FSlopeSlideMotion>& GetMotions() const
+    {
+        static const TMap<FName, FSlopeSlideMotion> Empty;
+        return MotionProfile ? MotionProfile->Motions : Empty;
+    }
 
     // 暖色调沙漠扬沙粒子网格所使用的材质（通常由自动化构建脚本 BuildSlopeSlideCourse.py 赋值）
-    // Warm desert sand puff material (assigned by BuildSlopeSlideCourse.py).
-    UPROPERTY(EditAnywhere, Category = "SlopeSlide|Visual")
-    TObjectPtr<UMaterialInterface> DustMaterial;
 
     // 自动化测试与诊断辅助函数：计算给定世界坐标点沿沙面法线方向的离地高度间隙（单位：cm）
     // Diagnostic ground clearance helper for automated tests.
     double CurrentGroundClearance(const FVector &WorldPoint) const;
 
   private:
+    UPROPERTY(Transient) TObjectPtr<class USandTrailComponent> ContactFX;
+
     // 空闲状态下扫描场景中所有 ASlopeSlideTrack，满足位置、高度与朝向条件时自动切入滑沙
     bool TryAutoEnter();
     // 将 Motions 中指定名称的动画序列包装为动态蒙太奇并冻结播放速率，改由手动采样驱动
@@ -144,10 +168,6 @@ class PHANTOMZEROACTION_API USlopeSlideComponent : public UActorComponent
     void StartCliffLaunch();
     // 结束滑沙并清理所有状态、停止蒙太奇、按需将角色交回行走或下落移动模式并赋予出口速度
     void Finish(const FVector &ExitVelocity = FVector::ZeroVector, bool bKeepGroundMode = false);
-    // 预先创建并注册一组无碰撞的立方体静态网格作为程序化扬沙特效对象池
-    void CreateDustProps();
-    // 根据滑行姿态实时更新右手与左脚尖喷射出的沙尘拖尾位置、朝向与尺寸
-    void UpdateDustProps(bool bShowDust, float Delta);
 
     // 缓存的宿主角色指针（Transient 表示运行时临时指针，不序列化保存，但受 UE 垃圾回收管理）
     UPROPERTY(Transient) TObjectPtr<ACharacter> Pawn;
@@ -155,8 +175,6 @@ class PHANTOMZEROACTION_API USlopeSlideComponent : public UActorComponent
     UPROPERTY(Transient) TObjectPtr<ASlopeSlideTrack> ActiveTrack;
     // 当前正在播放的动态动画蒙太奇实例指针
     UPROPERTY(Transient) TObjectPtr<UAnimMontage> Montage;
-    // 程序化扬沙拖尾网格组件对象池（共 DustPuffCount 个实例）
-    UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> DustMeshes;
 
     // 120 Hz 采样表浮点索引游标（每帧累加 Delta * 120.f）
     float Clock = 0.f;
@@ -166,8 +184,6 @@ class PHANTOMZEROACTION_API USlopeSlideComponent : public UActorComponent
     float SteerSmooth = 0.f;
     // 滑沙结束后的重新进入冷却倒计时（单位：秒），防止刚退出瞬间被同一条赛道再次吸回
     float Cooldown = 0.f;
-    // 扬沙粒子循环动画累计计时器（单位：秒）
-    float DustTimer = 0.f;
 
     // 角色当前沿样条曲线行进的弧长距离（单位：cm，采用 double 保持大世界高精度）
     double SplineDistance = 0.0;

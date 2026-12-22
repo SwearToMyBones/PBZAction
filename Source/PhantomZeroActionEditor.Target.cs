@@ -23,6 +23,6 @@ public class PhantomZeroActionEditorTarget : TargetRules
 		// 指定引擎头文件包含顺序为 Unreal 5.8，确保遵循 UE5.8 的头文件依赖规范
 		IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_8;
 		// 注册需要随编辑器目标一起编译的主游戏模块 "PhantomZeroAction"
-		ExtraModuleNames.Add("PhantomZeroAction");
+		ExtraModuleNames.AddRange(new[] { "PhantomZeroAction", "PhantomZeroActionEditor" });
 	}
 }

@@ -248,8 +248,17 @@ bool UPlumPoleTraversalComponent::TryTraverse(FVector Direction, bool bFar)
                            Selected, End, From);
     }
     // 远跳或地面上桩统一播放 "Dash" 轨道，状态分别进入 Entry 或 FarFlip
+    if (bEntry)
+    {
+        if (!RequestTraversal())
+            return false;
+        if (BeginFlight(EPlumPoleState::Entry, TEXT("Dash"), Selected, End, From))
+            return true;
+        CompleteTraversal();
+        return false;
+    }
     if (bLong)
-        return BeginFlight(bEntry ? EPlumPoleState::Entry : EPlumPoleState::FarFlip, TEXT("Dash"), Selected, End, From);
+        return BeginFlight(EPlumPoleState::FarFlip, TEXT("Dash"), Selected, End, From);
     // 近距跳桩按当前左右支撑脚选择 "Jump_L" 或 "Jump_R" 轨道，进入 NearJump 状态
     return BeginFlight(EPlumPoleState::NearJump, bLeftSupport ? TEXT("Jump_L") : TEXT("Jump_R"), Selected, End, From);
 }
@@ -683,4 +692,5 @@ void UPlumPoleTraversalComponent::ReleaseToGround()
     SetComponentTickEnabled(false);
     // 将移动模式从 MOVE_None 切回 MOVE_Falling，让 CharacterMovementComponent 自动接管落地与重力
     Character->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+    CompleteTraversal();
 }

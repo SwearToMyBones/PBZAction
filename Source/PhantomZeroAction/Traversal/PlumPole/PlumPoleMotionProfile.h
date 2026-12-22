@@ -82,6 +82,8 @@ class PHANTOMZEROACTION_API UPlumPoleMotionProfile : public UDataAsset
     UFUNCTION(BlueprintCallable, Category = "Import") static bool ConfigureTraversalSlot(UAnimBlueprint *Blueprint);
     // 通知动画数据控制器外部导入的骨骼轨道已填充完毕，刷新动画序列内部缓存
     UFUNCTION(BlueprintCallable, Category = "Import") static void FinalizeImportedTracks(UAnimSequence *Sequence);
+    // 向动画序列写入浮点动画曲线（用于在不含 weapon_r 骨骼的简化网格上精确驱动武器相对手部轨迹）
+    UFUNCTION(BlueprintCallable, Category = "Import") static void SetFloatCurveKeys(UAnimSequence *Sequence, FName CurveName, const TArray<float> &Times, const TArray<float> &Values);
 // 结束编辑器条件编译块
 #endif
 };

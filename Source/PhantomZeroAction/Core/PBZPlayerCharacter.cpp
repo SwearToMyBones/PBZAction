@@ -5,6 +5,22 @@
 
 // 引入自身头文件（必须作为 .cpp 第一个 #include）
 #include "Core/PBZPlayerCharacter.h"
+#include "AbilitySystemComponent.h"
+#include "Abilities/TraversalTags.h"
+#include "CombatTags.h"
+#include "Attributes/CombatAttributeSet.h"
+#include "Input/CombatInputResolverComponent.h"
+#include "Combo/CombatComboComponent.h"
+#include "Combo/CombatWeaponDefinition.h"
+#include "Engine/StaticMesh.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/PlayerController.h"
+#include "Equipment/WeaponEquipmentComponent.h"
+#include "Presentation/WeaponPresentationComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Presentation/TraversalEffectComponent.h"
+#include "Traversal/Gap/GapTetherComponent.h"
 // 引入穿越总协调组件头文件，用于查询当前激活的穿越动作及分派交互
 #include "Core/TraversalCoordinatorComponent.h"
 // 引入跨沟槽/钩索腾跃穿越组件
@@ -25,14 +41,103 @@
 #include "Traversal/RopeSwing/RopeSwingComponent.h"
 // 引入增强输入组件，用于绑定 MoveAction 的 Completed/Canceled 事件
 #include "EnhancedInputComponent.h"
+#include "InputAction.h"
 // 引入按键键值定义（EKeys::E、EKeys::H、EKeys::LeftShift 等）
 #include "InputCoreTypes.h"
 // 引入弹簧臂组件完整定义，用于调整相机默认臂长
 #include "GameFramework/SpringArmComponent.h"
 
-// 构造函数：创建并挂载全部穿越组件和协调组件，同时拉远摄像机以获得更好的动作穿越视野
+// 战斗和穿越共用角色上的 ASC，由角色在组件初始化后设置 ActorInfo。
+UAbilitySystemComponent* APBZPlayerCharacter::GetAbilitySystemComponent() const
+{
+    return AbilitySystem;
+}
+
+void APBZPlayerCharacter::PostInitializeComponents()
+{
+    Super::PostInitializeComponents();
+    AbilitySystem->InitAbilityActorInfo(this, this);
+}
+
+void APBZPlayerCharacter::BeginPlay()
+{
+    Super::BeginPlay();
+    WeaponEquipment->EquipInitialWeapon();
+}
+
+bool APBZPlayerCharacter::EquipWeaponByIndex(int32 Index)
+{
+    return WeaponEquipment->EquipByIndex(Index);
+}
+
+bool APBZPlayerCharacter::EquipWeaponByTag(FGameplayTag WeaponTag)
+{
+    return WeaponEquipment->EquipByTag(WeaponTag);
+}
+
+bool APBZPlayerCharacter::CycleNextWeapon()
+{
+    return WeaponEquipment->CycleNext();
+}
+
+bool APBZPlayerCharacter::EquipWeaponDefinition(UCombatWeaponDefinition* WeaponDef)
+{
+    return WeaponEquipment->EquipDefinition(WeaponDef);
+}
+
+void APBZPlayerCharacter::PossessedBy(AController* NewController)
+{
+    Super::PossessedBy(NewController);
+    if (CombatInputResolver)
+    {
+        CombatInputResolver->ApplyDefaultMappingContext(Cast<APlayerController>(NewController));
+    }
+}
+
+void APBZPlayerCharacter::OnMovementModeChanged(EMovementMode PrevMovementMode, uint8 PreviousCustomMode)
+{
+    Super::OnMovementModeChanged(PrevMovementMode, PreviousCustomMode);
+    if (!AbilitySystem)
+        return;
+    const bool bFalling = GetCharacterMovement() && GetCharacterMovement()->IsFalling();
+    if (bFalling && !bAirStateTagApplied)
+    {
+        bAirStateTagApplied = true;
+        AbilitySystem->AddLooseGameplayTag(PBZCombatTags::State_InAir);
+    }
+    else if (!bFalling && bAirStateTagApplied)
+    {
+        bAirStateTagApplied = false;
+        AbilitySystem->RemoveLooseGameplayTag(PBZCombatTags::State_InAir);
+        // AirAttackUsed 由战斗技能的 ActivationOwnedTags 持有，落地只撤销自己的 InAir。
+    }
+}
+
 APBZPlayerCharacter::APBZPlayerCharacter()
 {
+    SandTrail = CreateDefaultSubobject<USandTrailComponent>(TEXT("SandTrail"));
+    SandTrail->SetupAttachment(GetMesh(), TEXT("ball_l"));
+    SurfaceContact = CreateDefaultSubobject<USurfaceContactComponent>(TEXT("SurfaceContact"));
+    SurfaceContact->SetupAttachment(GetMesh(), TEXT("hand_r"));
+    GapTether = CreateDefaultSubobject<UGapTetherComponent>(TEXT("GapTether"));
+    GapTether->SetupAttachment(GetRootComponent());
+    GapTether->SetAbsolute(true, true, true);
+    AbilitySystem = CreateDefaultSubobject<UAbilitySystemComponent>(TEXT("AbilitySystem"));
+    CombatAttributes = CreateDefaultSubobject<UCombatAttributeSet>(TEXT("CombatAttributes"));
+    CombatInputResolver = CreateDefaultSubobject<UCombatInputResolverComponent>(TEXT("CombatInputResolver"));
+    CombatCombo = CreateDefaultSubobject<UCombatComboComponent>(TEXT("CombatCombo"));
+    WeaponEquipment = CreateDefaultSubobject<UWeaponEquipmentComponent>(TEXT("WeaponEquipment"));
+    WeaponPresentation = CreateDefaultSubobject<UWeaponPresentationComponent>(TEXT("WeaponPresentation"));
+    WeaponMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WeaponMesh"));
+    // 保留已序列化的组件名。握姿和动画挂点由 WeaponPresentation 管理。
+    WeaponMesh->SetupAttachment(GetMesh(), TEXT("hand_r"));
+    WeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    WeaponMesh->SetGenerateOverlapEvents(false);
+    LeftWeaponMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("LeftWeaponMesh"));
+    LeftWeaponMesh->SetupAttachment(GetMesh(), TEXT("hand_l"));
+    LeftWeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    LeftWeaponMesh->SetGenerateOverlapEvents(false);
+    LeftWeaponMesh->SetVisibility(false);
     // 依次创建 8 个穿越子组件与 1 个总协调组件作为角色的默认子对象（DefaultSubobject），自动随角色序列化和生命周期管理
     GapTraversal = CreateDefaultSubobject<UGapTraversalComponent>(TEXT("GapTraversal"));
     WallTraversal = CreateDefaultSubobject<UWallTraversalComponent>(TEXT("WallTraversal"));
@@ -60,18 +165,20 @@ void APBZPlayerCharacter::SetupPlayerInputComponent(UInputComponent *Input)
     Enhanced->BindAction(MoveAction, ETriggerEvent::Completed, this, &APBZPlayerCharacter::ReleaseMove);
     // 监听移动动作被取消（Canceled）事件，同样清理残留移动输入状态
     Enhanced->BindAction(MoveAction, ETriggerEvent::Canceled, this, &APBZPlayerCharacter::ReleaseMove);
-    // 绑定键盘 E 键按下事件：触发上下文相关的穿越交互（攀梯/跑墙/滑壁/摆绳/跨沟/翻墙）
-    Input->BindKey(EKeys::E, IE_Pressed, this, &APBZPlayerCharacter::Interact);
-    // 绑定键盘 H 键按下事件：切换梅花桩舞狮头（LionHead）模式
-    Input->BindKey(EKeys::H, IE_Pressed, this, &APBZPlayerCharacter::ToggleLionHead);
-    // 绑定鼠标左键按下事件：在梅花桩上执行桩上攻击或跳出攻击
-    Input->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &APBZPlayerCharacter::PoleAttack);
-    // 绑定鼠标右键按下事件：同样触发梅花桩攻击逻辑
-    Input->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &APBZPlayerCharacter::PoleAttack);
-    // 绑定左 Shift 键按下事件：执行梅花桩远距翻跃/冲刺（Dash）
-    Input->BindKey(EKeys::LeftShift, IE_Pressed, this, &APBZPlayerCharacter::Dash);
-    // 绑定手柄左肩键（LB）按下事件：手柄端对应的冲刺/远跳触发键
-    Input->BindKey(EKeys::Gamepad_LeftShoulder, IE_Pressed, this, &APBZPlayerCharacter::Dash);
+    if (InteractAction)
+        Enhanced->BindAction(InteractAction, ETriggerEvent::Started, this, &APBZPlayerCharacter::Interact);
+    if (ToggleLionHeadAction)
+        Enhanced->BindAction(ToggleLionHeadAction, ETriggerEvent::Started, this, &APBZPlayerCharacter::ToggleLionHead);
+    if (PoleAttackAction)
+        Enhanced->BindAction(PoleAttackAction, ETriggerEvent::Started, this, &APBZPlayerCharacter::PoleAttack);
+    if (PoleDashAction)
+        Enhanced->BindAction(PoleDashAction, ETriggerEvent::Started, this, &APBZPlayerCharacter::Dash);
+    if (CombatInputResolver)
+    {
+        CombatInputResolver->BindEnhancedInput(Enhanced);
+        CombatInputResolver->ApplyDefaultMappingContext(Cast<APlayerController>(GetController()));
+    }
+    WeaponEquipment->BindInput(*Enhanced);
 }
 
 // 处理每帧移动输入：先同步给持续性穿越组件，再根据当前动作所有权决定路由到梅花桩还是普通行走
@@ -91,16 +198,20 @@ void APBZPlayerCharacter::DoMove(float Right, float Forward)
     Heading = Yaw.RotateVector(FVector(Forward, Right, 0)).GetSafeNormal();
     // 告知总协调器当前是否按住了有效移动方向，供各组件（如提前取消收招动作）查询
     TraversalCoordinator->SetMoveInput(!Heading.IsNearlyZero());
-    // 查询当前正在独占移动权的穿越动作类型
-    const auto Active = TraversalCoordinator->GetActiveAction();
-    // 如果当前处于除 None（空闲）和 PlumPole（梅花桩）以外的其他穿越动作中，则拦截常规移动逻辑直接返回
-    if (Active != ETraversalAction::None && Active != ETraversalAction::PlumPole)
-        return;
-    // 只要存在有效的移动方向输入，就尝试触发梅花桩近距离上桩或桩间近跳（bFar = false）
-    if (!Heading.IsNearlyZero())
+    if (CombatCombo)
+    {
+        CombatCombo->SetDesiredMoveDirection(Heading);
+        if (!Heading.IsNearlyZero() && CombatCombo->IsExecutingCombatAbility())
+        {
+            CombatCombo->NotifyMoveCancelInput();
+        }
+    }
+    // Local input remains available while the GA owns ordinary locomotion.
+    const bool bOnPole = AbilitySystem->HasMatchingGameplayTag(TraversalTags::Pole);
+    if (!Heading.IsNearlyZero() && (bOnPole || (!AbilitySystem->HasMatchingGameplayTag(TraversalTags::Active) && !AbilitySystem->HasMatchingGameplayTag(PBZCombatTags::State_Active))))
         PlumPoleTraversal->TryTraverse(Heading, false);
-    // 只有当梅花桩组件仍处于地面状态（Grounded，即未上桩）时，才交回父类执行普通第三人称地面移动
-    if (PlumPoleTraversal->State == EPlumPoleState::Grounded)
+    // Entry may have activated a new GA during this input sample.
+    if (!AbilitySystem->HasMatchingGameplayTag(TraversalTags::BlockMove) && !AbilitySystem->HasMatchingGameplayTag(PBZCombatTags::State_Active))
         Super::DoMove(Right, Forward);
 }
 
@@ -113,6 +224,8 @@ void APBZPlayerCharacter::ReleaseMove()
     SlopeSlide->SetSteerInput(0);
     // 告知总协调器当前已不再按住移动键
     TraversalCoordinator->SetMoveInput(false);
+    if (CombatCombo)
+        CombatCombo->SetDesiredMoveDirection(FVector::ZeroVector);
     // 重置缓存的世界空间移动方向向量为零向量
     Heading = FVector::ZeroVector;
 }
@@ -130,10 +243,9 @@ FVector APBZPlayerCharacter::InputHeading() const
 // 触发冲刺/远跳（LeftShift / 手柄 LB）
 void APBZPlayerCharacter::Dash()
 {
-    // 查询当前激活的穿越动作
-    const auto Active = TraversalCoordinator->GetActiveAction();
-    // 仅当空闲或在梅花桩上时响应，以当前意图方向尝试梅花桩远距离翻跃（bFar = true）
-    if (Active == ETraversalAction::None || Active == ETraversalAction::PlumPole)
+    if (AbilitySystem->HasMatchingGameplayTag(TraversalTags::Pole) ||
+        (!AbilitySystem->HasMatchingGameplayTag(TraversalTags::BlockDash) &&
+         !AbilitySystem->HasMatchingGameplayTag(PBZCombatTags::State_Active)))
         PlumPoleTraversal->TryTraverse(InputHeading(), true);
 }
 
@@ -160,25 +272,29 @@ void APBZPlayerCharacter::Jump()
         SlopeSlide->TryJumpOut();
         return;
     }
-    // 若处于其他不可通过跳跃打断的穿越动作（如攀梯、摆绳、翻墙、跨沟），直接忽略跳跃输入
-    if (Active != ETraversalAction::None && Active != ETraversalAction::PlumPole)
+    // 桩上跳转由当前能力处理。普通跳跃单独检查角色持有的限制标签。
+    if (AbilitySystem->HasMatchingGameplayTag(TraversalTags::Pole))
+    {
+        if (PlumPoleTraversal->bHasLionHead)
+            PlumPoleTraversal->TryTraverse(InputHeading(), true);
+        else
+            PlumPoleTraversal->TryDismount(InputHeading());
         return;
-    // 若当前在地面（未在梅花桩上），执行标准 ACharacter 地面跳跃
-    if (PlumPoleTraversal->State == EPlumPoleState::Grounded)
+    }
+    if (CombatCombo && CombatCombo->IsExecutingCombatAbility())
+    {
+        if (!CombatCombo->NotifyJumpCancelInput())
+            return;
+    }
+    if (!AbilitySystem->HasMatchingGameplayTag(TraversalTags::BlockJump))
         Super::Jump();
-    // 若在梅花桩上且开启了舞狮头模式，跳跃键改为沿输入方向执行梅花桩远距翻跃（bFar = true）
-    else if (PlumPoleTraversal->bHasLionHead)
-        PlumPoleTraversal->TryTraverse(InputHeading(), true);
-    // 若在梅花桩上且为普通模式，跳跃键执行沿输入方向跳下梅花桩（下桩）
-    else
-        PlumPoleTraversal->TryDismount(InputHeading());
 }
 
 // 触发梅花桩攻击（鼠标左键/右键）
 void APBZPlayerCharacter::PoleAttack()
 {
     // 仅当角色当前正处于梅花桩动作中时才允许执行桩上攻击
-    if (TraversalCoordinator->GetActiveAction() != ETraversalAction::PlumPole)
+    if (!AbilitySystem->HasMatchingGameplayTag(TraversalTags::Pole))
         return;
     // 舞狮头模式下在桩顶原地出招攻击
     if (PlumPoleTraversal->bHasLionHead)

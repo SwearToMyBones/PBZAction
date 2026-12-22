@@ -21,7 +21,7 @@
 // 引入玩家控制器头文件，用于控制旋转、切换相机视图与注入模拟按键
 #include "GameFramework/PlayerController.h"
 // 引入模拟输入按键事件参数结构体头文件
-#include "InputKeyEventArgs.h"
+#include "Tests/TraversalTestInput.h"
 // 引入 Unreal 自动化测试框架核心头文件
 #include "Misc/AutomationTest.h"
 // 引入截图请求接口头文件（FScreenshotRequest）
@@ -158,8 +158,7 @@ class FSideWallRunRoute : public IAutomationLatentCommand
             if (Now < Ready || !Move->IsMovingOnGround())
                 return false;
             // 轻按一次 E 触发上梯
-            Key(EKeys::E, true);
-            Key(EKeys::E, false);
+            TraversalTests::Tap(PC, EKeys::E);
             // 按住 W 向上攀爬（并一直保持到左墙跑与切换右墙阶段），同时按住 LeftShift 保持冲刺态
             Key(EKeys::W, true);
             Key(EKeys::LeftShift, true);
@@ -198,8 +197,7 @@ class FSideWallRunRoute : public IAutomationLatentCommand
             UE_LOG(LogTemp, Display, TEXT("SIDERUN_ENTER_LEFT at %s prompt %s"),
                    *Pawn->GetActorLocation().ToCompactString(), *Prompt.ToCompactString());
             // 轻按一次 E 跳上左侧墙面
-            Key(EKeys::E, true);
-            Key(EKeys::E, false);
+            TraversalTests::Tap(PC, EKeys::E);
             Deadline = Now + 6.f;
             Phase = 4;
             return false;
@@ -225,8 +223,7 @@ class FSideWallRunRoute : public IAutomationLatentCommand
             UE_LOG(LogTemp, Display, TEXT("SIDERUN_SWITCH_L_TO_R at %s prompt %s"),
                    *Pawn->GetActorLocation().ToCompactString(), *SwitchPrompt.ToCompactString());
             // 轻按一次 E 触发左墙到右墙的凌空换墙动作
-            Key(EKeys::E, true);
-            Key(EKeys::E, false);
+            TraversalTests::Tap(PC, EKeys::E);
             Deadline = Now + 6.f;
             Phase = 5;
             return false;

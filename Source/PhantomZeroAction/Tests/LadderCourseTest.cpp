@@ -31,7 +31,7 @@
 // 引入玩家控制器头文件，用于控制镜头方向、切换观察视角及发送模拟输入事件
 #include "GameFramework/PlayerController.h"
 // 引入模拟按键事件参数结构体头文件
-#include "InputKeyEventArgs.h"
+#include "Tests/TraversalTestInput.h"
 // 引入截图请求接口头文件（FScreenshotRequest）
 #include "UnrealClient.h"
 
@@ -71,10 +71,9 @@ class FPlayLadderCourse : public IAutomationLatentCommand
         const auto Key = [PC](FKey K, bool Press) {
             PC->InputKey(FInputKeyEventArgs::CreateSimulated(K, Press ? IE_Pressed : IE_Released, Press ? 1 : 0));
         };
-        // 辅助 Lambda：模拟轻按一次 E 交互键（按下后立刻抬起）
+        // 辅助 Lambda：模拟轻按一次 E 交互键（保持到输入系统采样后抬起）
         const auto Use = [&]() {
-            Key(EKeys::E, true);
-            Key(EKeys::E, false);
+            TraversalTests::Tap(PC, EKeys::E);
         };
         // 若命令行带有 -LadderCapture 参数，则每帧保存一张连续编号截图（LadderFrame00000...）
         if (FParse::Param(FCommandLine::Get(), TEXT("LadderCapture")))
@@ -525,8 +524,7 @@ class FPlayLadderEntries : public IAutomationLatentCommand
         case 2:
             if (Running && Local.X > 105)
                 return false;
-            Key(EKeys::E, true);
-            Key(EKeys::E, false);
+            TraversalTests::Tap(PC, EKeys::E);
             break;
         // 阶段 3：等待进入 Entering 状态，立即校验选中的 GA 时间轴名与实际播放的重定向 Manny 动画序列名
         case 3: {

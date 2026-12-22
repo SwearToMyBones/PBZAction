@@ -5,6 +5,9 @@
 
 // 引入自身头文件（必须置于第一位）
 #include "Core/TraversalCoordinatorComponent.h"
+#include "AbilitySystemComponent.h"
+#include "Abilities/TraversalTags.h"
+#include "CombatTags.h"
 // 引入峭壁插刀滑降组件
 #include "Traversal/DownSlide/DownSlideComponent.h"
 // 引入斜坡/沙坡滑行组件
@@ -96,6 +99,11 @@ ETraversalAction UTraversalCoordinatorComponent::QueryInteraction(FVector &Ancho
     if (!Owner)
         return ETraversalAction::None;
 
+    const auto* ASC = Owner->FindComponentByClass<UAbilitySystemComponent>();
+    if (!ASC || ASC->HasMatchingGameplayTag(TraversalTags::BlockInteract) ||
+        ASC->HasMatchingGameplayTag(PBZCombatTags::State_Active))
+        return ETraversalAction::None;
+
     // 获取当前正在执行的穿越动作
     const auto Active = GetActiveAction();
     // 预先查找侧跑墙组件（既用于跑墙中切换对面墙，也用于空闲时检测入墙点）
@@ -104,7 +112,8 @@ ETraversalAction UTraversalCoordinatorComponent::QueryInteraction(FVector &Ancho
     if (Active == ETraversalAction::SideWallRun)
         return Side && Side->FindPrompt(Anchor) ? Active : ETraversalAction::None;
     // 除侧跑墙切墙外，只要当前有任何其他穿越动作正在执行，均不显示新的交互提示
-    if (Active != ETraversalAction::None)
+    if (Active != ETraversalAction::None || ASC->HasMatchingGameplayTag(TraversalTags::BlockTraversal) ||
+        ASC->HasMatchingGameplayTag(TraversalTags::Active))
         return ETraversalAction::None;
 
     // ---- 以下为空闲状态下，按固定优先级依次检测各类可交互穿越目标 ----

@@ -67,25 +67,33 @@ bool UWallTraversalComponent::FindWall(FVector &Edge, FVector &Direction, AActor
     // 获取角色当前正面朝向单位向量
     const FVector Facing = Pawn->GetActorForwardVector();
     // 判定角色当前是否处于奔跑态：水平速度平方 > 9（速度 > 3cm/s）且有持续移动加速度输入
+    if (!MotionProfile || MotionProfile->Rules.IsEmpty())
+        return false;
     const bool Running = Pawn->GetVelocity().SizeSquared2D() > 9 &&
                          !Pawn->GetCharacterMovement()->GetCurrentAcceleration().IsNearlyZero();
     // 构造碰撞查询参数：带性能统计名 WallTraversal，使用简单碰撞，忽略角色自身
+    double Reach = 0., MaxWallHeight = 0.;
+    for (const auto& Rule : MotionProfile->Rules)
+    {
+        Reach = FMath::Max(Reach, Running ? Rule.RunDistance : Rule.StandDistance);
+        MaxWallHeight = FMath::Max(MaxWallHeight, Rule.MaxHeight);
+    }
     FCollisionQueryParams Query(SCENE_QUERY_STAT(WallTraversal), false, Pawn);
     // 准备四次射线检测的结果容器：正面墙体 Face、墙顶前沿 Top、墙后落点 Far、上方天花板遮挡 Ceiling
     FHitResult Face, Top, Far, Ceiling;
     // 第 1 步（正面探测）：从脚底上方 65cm（约腰部高度）沿朝向发射水平射线；奔跑探测距离 460cm，站立为 170cm
     const FVector Start = Feet + FVector::UpVector * 65;
-    if (!GetWorld()->LineTraceSingleByChannel(Face, Start, Start + Facing * (Running ? 460. : 170.), ECC_Visibility,
+    if (!GetWorld()->LineTraceSingleByChannel(Face, Start, Start + Facing * Reach, ECC_Visibility,
                                               Query))
         return false;
     // 取出命中的墙体 Actor，并计算垂直指向墙体内部的水平单位方向（法线反方向并压平到 XY 平面）
     Wall = Face.GetActor();
     Direction = -Face.ImpactNormal.GetSafeNormal2D();
     // 校验墙体必须带有 "TraversalWall" 标签，且角色朝向与入墙方向的点积 >= 0.7（夹角不超过约 45.6 度，确保正面迎墙）
-    if (!Wall || !Wall->ActorHasTag(TEXT("TraversalWall")) || FVector::DotProduct(Facing, Direction) < .7)
+    if (!Wall || !Wall->ActorHasTag(TEXT("TraversalWall")) || FVector::DotProduct(Facing, Direction) < MotionProfile->FacingThreshold)
         return false;
     // 允许攀爬的最大墙高上限（780cm，即 7.8 米）
-    const double MaxWallHeight = 780.0;
+
     // 第 2 步（顶部遮挡探测）：从墙面前 20cm 处竖直向上发射射线至 MaxWallHeight + 40，防止头顶有低矮天花板或屋檐挡路
     const FVector FrontUpStart = Face.ImpactPoint - Direction * 20;
     const double MaxScanZ = GetWorld()->LineTraceSingleByChannel(
@@ -112,7 +120,7 @@ bool UWallTraversalComponent::FindWall(FVector &Edge, FVector &Direction, AActor
     const double Rise = Edge.Z - Feet.Z;
     // 第 4 步（墙体厚度/落点探测）：沿入墙方向再深入 150cm、高于墙顶 30cm 处竖直向下探测（深度 Rise + 60），
     // 用以区分厚平台（爬上去站立）与薄矮墙（直接翻越到墙另一侧地面）
-    const FVector Probe = Edge + Direction * 150 + FVector::UpVector * 30;
+    const FVector Probe = Edge + Direction * MotionProfile->DepthProbe + FVector::UpVector * 30;
     if (!GetWorld()->LineTraceSingleByChannel(Far, Probe, Probe - FVector::UpVector * (Rise + 60), ECC_Visibility,
                                               Query) ||
         Far.bStartPenetrating)
@@ -121,39 +129,18 @@ bool UWallTraversalComponent::FindWall(FVector &Edge, FVector &Direction, AActor
     const bool Platform = Far.GetActor() == Wall && FMath::Abs(Far.ImpactPoint.Z - Edge.Z) < 25;
     // 计算角色探测起点到墙正面的垂直水平距离 Distance
     const double Distance = FVector::DotProduct(Face.ImpactPoint - Start, Direction);
-    // 按墙高 Rise 分四个高度档位，结合是否奔跑、是否为平台及允许的起跳距离上限挑选动作 Clip：
-    if (Rise >= 80 && Rise < 150)
+    Clip = NAME_None;
+    for (const auto& Rule : MotionProfile->Rules)
     {
-        // 第一档（0.8m ~ 1.5m 矮墙/低台）：奔跑最大距离 310cm，站立 145cm
-        if (Distance > (Running ? 310. : 145.))
+        if (Rule.bPlatform != Platform || Rise < Rule.MinHeight || Rise > Rule.MaxHeight ||
+            (Rise == Rule.MaxHeight && Rise != MaxWallHeight))
+            continue;
+        if (Distance > (Running ? Rule.RunDistance : Rule.StandDistance))
             return false;
-        // 宽平台选用 LowRun/LowStand 登上，薄墙选用 VaultRun/VaultStand 翻越
-        Clip = Platform ? (Running ? TEXT("LowRun") : TEXT("LowStand"))
-                        : (Running ? TEXT("VaultRun") : TEXT("VaultStand"));
+        Clip = Running ? Rule.RunClip : Rule.StandClip;
+        break;
     }
-    else if (Platform && Rise >= 150 && Rise < 265)
-    {
-        // 第二档（1.5m ~ 2.65m 较高平台）：奔跑最大距离 310cm，站立 145cm，选用 HighRun/HighStand
-        if (Distance > (Running ? 310. : 145.))
-            return false;
-        Clip = Running ? TEXT("HighRun") : TEXT("HighStand");
-    }
-    else if (Platform && Rise >= 265 && Rise < 480)
-    {
-        // 第三档（2.65m ~ 4.8m 中墙跑墙上攀）：奔跑最大距离 460cm，站立 170cm，选用 UpMidRun/UpMidStand
-        if (Distance > (Running ? 460. : 170.))
-            return false;
-        Clip = Running ? TEXT("UpMidRun") : TEXT("UpMidStand");
-    }
-    else if (Platform && Rise >= 480 && Rise <= MaxWallHeight)
-    {
-        // 第四档（4.8m ~ 7.8m 高墙长距跑墙上攀）：奔跑最大距离 460cm，站立 170cm，选用 UpHighRun/UpHighStand
-        if (Distance > (Running ? 460. : 170.))
-            return false;
-        Clip = Running ? TEXT("UpHighRun") : TEXT("UpHighStand");
-    }
-    else
-        // 高度不在任何合法档位内（或高薄墙无法翻越），判定失败
+    if (Clip.IsNone())
         return false;
     // 若是薄墙翻越（非平台），要求墙体另一侧的落脚地面高度与起跳前脚底高度基本齐平（误差 <= 8cm）
     if (!Platform && FMath::Abs(Far.ImpactPoint.Z - Feet.Z) > 8)
@@ -161,7 +148,7 @@ bool UWallTraversalComponent::FindWall(FVector &Edge, FVector &Direction, AActor
     // 第 5 步（落点净空校验）：计算终点落脚处胶囊体中心 Landing，确认 Motions 表中配置了该 Clip
     // 且落点处放得下角色整个胶囊体（无阻挡重叠，防止翻墙后卡进墙后物体内）
     const FVector Landing = Far.ImpactPoint + FVector::UpVector * (Half + 2);
-    return Motions.Contains(Clip) && !GetWorld()->OverlapBlockingTestByChannel(Landing, FQuat::Identity, ECC_Pawn,
+    return GetMotions().Contains(Clip) && !GetWorld()->OverlapBlockingTestByChannel(Landing, FQuat::Identity, ECC_Pawn,
                                                                                Capsule->GetCollisionShape(), Query);
 }
 
@@ -169,7 +156,7 @@ bool UWallTraversalComponent::FindWall(FVector &Edge, FVector &Direction, AActor
 bool UWallTraversalComponent::Play(FName Clip, float Time)
 {
     // 查找对应轨迹数据并获取角色动画蓝图实例
-    const auto *Track = Motions.Find(Clip);
+    const auto *Track = GetMotions().Find(Clip);
     auto *Anim = Pawn->GetMesh()->GetAnimInstance();
     // 校验轨迹、动画资产、采样点数（至少 2 点）与动画实例均有效
     if (!Track || !Track->Animation || Track->Samples.Num() < 2 || !Anim)
@@ -193,6 +180,11 @@ bool UWallTraversalComponent::Play(FName Clip, float Time)
 // 尝试触发墙面跨越/攀爬交互
 bool UWallTraversalComponent::TryInteract()
 {
+    return RequestTraversal();
+}
+
+bool UWallTraversalComponent::StartTraversal()
+{
     // 准备接收 FindWall 探测得到的墙沿、入墙方向、墙体 Actor 与动作名称
     FVector Edge, Direction;
     AActor *Wall = nullptr;
@@ -201,7 +193,7 @@ bool UWallTraversalComponent::TryInteract()
     if (!FindWall(Edge, Direction, Wall, Clip))
         return false;
     // 取出匹配动作的轨迹数据并校验采样点数
-    const auto &Track = Motions.FindChecked(Clip);
+    const auto &Track = GetMotions().FindChecked(Clip);
     if (Track.Samples.Num() < 2)
         return false;
     // 记录角色当前的起跳起始位置，并计算到墙面沿的垂直水平距离 Distance
@@ -253,7 +245,7 @@ void UWallTraversalComponent::TickComponent(float Delta, ELevelTick Type, FActor
         return;
     }
     // 读取当前动作轨迹配置
-    const auto &Track = Motions.FindChecked(Action);
+    const auto &Track = GetMotions().FindChecked(Action);
     // 按 120Hz 采样频率累加浮点帧时钟，并封顶在最后一个有效样本下标 (Num - 1)
     Clock = FMath::Min(Clock + Delta * 120.f, float(Track.Samples.Num() - 1));
     // 向下取整得到左采样索引 I（限制 <= Num - 2 防越界），在 I 与 I + 1 之间线性插值得到本帧采样点 Sample
@@ -270,7 +262,7 @@ void UWallTraversalComponent::TickComponent(float Delta, ELevelTick Type, FActor
     const bool bStretchLowWall = Action == TEXT("HighStand") || Action == TEXT("HighRun");
     const double ExtraRise = (bStretchLowWall && Height > 225.0) ? Height - 200.0 : 0.0;
     // 使用三次埃尔米特平滑阶跃函数 SmoothStep 在源动画 0.42s ~ 0.67s 之间生成 0 到 1 的平滑发力抬升权重 Lift
-    const double Lift = FMath::SmoothStep(0.42, 0.67, Sample.Z);
+    const double Lift = FMath::SmoothStep(MotionProfile->LiftWindow.X, MotionProfile->LiftWindow.Y, Sample.Z);
     // 综合计算本帧竖直总位移：基础高度随 Sample.Y 增长，额外拉伸高度随 Lift 集中补齐
     const double Vertical = (Height - ExtraRise) * Sample.Y + ExtraRise * Lift;
     // 合成角色世界坐标：墙面参考原点 + 沿入墙方向（采样 X + 随 Align 衰减的起跳偏差 Offset） + 竖直抬升 Vertical
@@ -340,4 +332,5 @@ void UWallTraversalComponent::Finish()
     Obstacle = nullptr;
     Action = NAME_None;
     SetComponentTickEnabled(false);
+    CompleteTraversal();
 }

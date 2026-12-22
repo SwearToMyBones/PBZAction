@@ -19,7 +19,7 @@
 // 引入玩家控制器头文件，用于视角控制、设置 ViewTarget 与注入模拟按键
 #include "GameFramework/PlayerController.h"
 // 引入模拟按键事件参数结构体头文件
-#include "InputKeyEventArgs.h"
+#include "Tests/TraversalTestInput.h"
 // 引入 Unreal 自动化测试框架核心头文件
 #include "Misc/AutomationTest.h"
 // 引入截图请求接口头文件（FScreenshotRequest）
@@ -205,8 +205,7 @@ class FDownSlideRoute : public IAutomationLatentCommand
                    *Pawn->GetActorLocation().ToCompactString(), *Prompt.ToCompactString(), Frame);
             // 松开 W 并轻按一次 E 触发崖顶起跳插刃滑降
             Key(EKeys::W, false);
-            Key(EKeys::E, true);
-            Key(EKeys::E, false);
+            TraversalTests::Tap(PC, EKeys::E);
             Deadline = Now + 12.f;
             Phase = 2;
             return false;
@@ -465,8 +464,7 @@ class FDownSlideOppositeRoute : public IAutomationLatentCommand
             UE_LOG(LogTemp, Display, TEXT("DOWNSLIDE_R2_TRIGGER at %s prompt %s Frame=%d"),
                    *Pawn->GetActorLocation().ToCompactString(), *Prompt.ToCompactString(), Frame);
             Key(EKeys::W, false);
-            Key(EKeys::E, true);
-            Key(EKeys::E, false);
+            TraversalTests::Tap(PC, EKeys::E);
             Deadline = Now + 12.f;
             Phase = 2;
             return false;

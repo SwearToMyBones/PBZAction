@@ -15,6 +15,7 @@
 #include "Traversal/SlopeSlide/SlopeSlideTrack.h"
 // 引入遍历协调器组件头文件，用于检查与其他特殊移动动作的互斥关系以及查询玩家移动输入
 #include "Core/TraversalCoordinatorComponent.h"
+#include "Presentation/TraversalEffectComponent.h"
 // 引入动画实例头文件，用于播放动态蒙太奇与手动设置蒙太奇时间位置
 #include "Animation/AnimInstance.h"
 // 引入动画蒙太奇头文件，用于配置 bEnableAutoBlendOut 等属性
@@ -27,9 +28,7 @@
 #include "Components/SkeletalMeshComponent.h"
 // 引入样条组件头文件，用于沿赛道查询最近点、弧长距离、世界坐标与切线方向
 #include "Components/SplineComponent.h"
-// 引入静态网格组件头文件，用于动态构建程序化扬沙特效网格池
 #include "Components/StaticMeshComponent.h"
-// 引入静态网格资产头文件，用于加载引擎内置基础立方体网格
 #include "Engine/StaticMesh.h"
 // 引入世界场景头文件，用于执行射线检测（LineTrace）与胶囊体扫掠（Sweep）
 #include "Engine/World.h"
@@ -39,7 +38,6 @@
 #include "GameFramework/Character.h"
 // 引入角色移动组件头文件，用于在滑沙期间禁用/恢复移动模式及交接退出速度
 #include "GameFramework/CharacterMovementComponent.h"
-// 引入材质接口头文件，用于将沙漠扬沙材质赋予动态生成的沙尘网格
 #include "Materials/MaterialInterface.h"
 
 // 匿名命名空间：限定以下内部编译期常量仅在当前 .cpp 翻译单元可见，避免全局符号污染
@@ -55,8 +53,6 @@ constexpr double LateralSteerSpeed = 420.0;
 constexpr double GroundTraceUp = 180.0;
 // 地面射线检测向下探测的最大距离（单位：cm），与 PBZ 蓝图 BP_SpecialMove_SlopeSlide 的 GroundTraceDistance = 500.0 一致
 constexpr double GroundTraceDown = 500.0; // Matches PBZ BP_SpecialMove_SlopeSlide GroundTraceDistance = 500.0
-// 程序化沙尘网格对象池的数量（12 块交替从左脚靴尖与拖地右手向后上方喷射）
-constexpr int32 DustPuffCount = 12;
 } // namespace
 
 // 构造函数：配置组件 Tick 策略
@@ -80,139 +76,16 @@ void USlopeSlideComponent::BeginPlay()
     AddTickPrerequisiteComponent(Pawn->GetCharacterMovement());
     // 设置骨骼网格 Tick 先决条件：确保本组件先更新完 Actor 位置与蒙太奇时间，骨骼网格再评估本帧骨骼变换
     Pawn->GetMesh()->AddTickPrerequisiteComponent(this);
-    // 预先创建沙尘粒子静态网格池，避免滑行中运行时频繁生成 UObject 引起卡顿
-    CreateDustProps();
+    ContactFX = Pawn->FindComponentByClass<USandTrailComponent>();
 }
 
-// EndPlay：组件销毁或关卡卸载时执行清理
 void USlopeSlideComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
-    // 如果销毁时角色仍处于滑沙状态，先执行正常退出流程恢复移动模式与动画状态
     if (Active())
         Finish();
-    // 遍历并销毁动态创建的全部扬沙网格组件，防止场景残留孤儿组件
-    for (auto &Puff : DustMeshes)
-    {
-        // 使用 IsValid 确认组件尚未被 GC 标记销毁
-        if (IsValid(Puff))
-            Puff->DestroyComponent();
-    }
-    // 清空对象池数组
-    DustMeshes.Empty();
-    // 调用父类 EndPlay
     Super::EndPlay(Reason);
 }
 
-// CreateDustProps：预先生成 12 个无碰撞、使用绝对世界变换的基础立方体作为程序化沙尘拖尾池
-void USlopeSlideComponent::CreateDustProps()
-{
-    // 防御性检查：宿主角色为空则无法作为 Outer 创建子组件
-    if (!Pawn)
-        return;
-    // 同步加载引擎内置的基础立方体静态网格资产（默认边长 100 cm）
-    UStaticMesh *Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
-    // 若基础网格加载失败则直接返回
-    if (!Cube)
-        return;
-
-    // 预分配数组容量，避免循环添加时的多次扩容拷贝
-    DustMeshes.Reserve(DustPuffCount);
-    // 循环创建 DustPuffCount 个沙尘静态网格组件
-    for (int32 I = 0; I < DustPuffCount; ++I)
-    {
-        // 以宿主角色为 Outer 动态实例化一个静态网格组件
-        auto *Puff = NewObject<UStaticMeshComponent>(Pawn);
-        // 设置基础立方体网格（后续通过非均匀缩放拉成长条沙流）
-        Puff->SetStaticMesh(Cube);
-        // 完全关闭碰撞，避免沙尘特效阻挡相机、射线或角色移动
-        Puff->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        // 关闭阴影投射，既减少渲染开销又避免空中沙粒投出不自然的方块硬影
-        Puff->SetCastShadow(false);
-        // 启用绝对世界位置：不受父组件移动偏移牵连，完全由每帧世界坐标驱动
-        Puff->SetUsingAbsoluteLocation(true);
-        // 启用绝对世界旋转：不受角色朝向倾斜牵连，直接对齐沙粒喷射方向
-        Puff->SetUsingAbsoluteRotation(true);
-        // 启用绝对世界缩放：不受角色整体缩放影响
-        Puff->SetUsingAbsoluteScale(true);
-        // 若外部配置了沙漠扬沙材质，则覆盖第 0 号材质槽
-        if (DustMaterial)
-            Puff->SetMaterial(0, DustMaterial);
-        // 挂载到角色根组件下以保持生命周期同步
-        Puff->SetupAttachment(Pawn->GetRootComponent());
-        // 手动注册动态创建的组件到世界渲染/场景系统中（NewObject 创建的组件必须注册才会渲染）
-        Puff->RegisterComponent();
-        // 初始设为隐藏（连同子级一起隐藏），仅在贴地滑沙期间显示
-        Puff->SetVisibility(false, true);
-        // 加入对象池数组统一管理
-        DustMeshes.Add(Puff);
-    }
-}
-
-// UpdateDustProps：根据当前是否扬沙，实时计算并刷新沙尘网格的喷射轨迹与尺寸衰减
-void USlopeSlideComponent::UpdateDustProps(bool bShowDust, float Delta)
-{
-    // 若不需要显示扬沙，或宿主角色/骨骼网格无效，则立即隐藏所有沙尘网格并提前返回
-    if (!bShowDust || !Pawn || !Pawn->GetMesh())
-    {
-        for (auto &Puff : DustMeshes)
-        {
-            if (IsValid(Puff))
-                Puff->SetVisibility(false, true);
-        }
-        return;
-    }
-
-    // 推进沙尘循环动画时钟
-    DustTimer += Delta;
-    // 对标 PBZ 表现：从贴沙拖地的右手（hand_r）和前端切沙的左脚掌（ball_l）向后上方喷出细长沙流尾迹
-    // Match PBZ: sleek sand-spray rooster tail streaming off trailing hand_r and front carving boot ball_l!
-    // 获取右手骨骼插槽的世界坐标
-    const FVector HandR = Pawn->GetMesh()->GetSocketLocation(TEXT("hand_r"));
-    // 获取左脚前掌骨骼插槽的世界坐标
-    const FVector BallL = Pawn->GetMesh()->GetSocketLocation(TEXT("ball_l"));
-    // 计算角色当前水平面内的单位前向向量（剔除 Z 分量后归一化）
-    const FVector Fwd2D = Pawn->GetActorForwardVector().GetSafeNormal2D();
-    // 根据 UE 左手坐标系规则（Up × Forward = Right）计算水平右侧单位向量
-    const FVector RightDir = FVector::CrossProduct(FVector::UpVector, Fwd2D).GetSafeNormal();
-
-    // 遍历对象池中的每一块沙尘条，按各自相位计算空间轨迹
-    for (int32 I = 0; I < DustMeshes.Num(); ++I)
-    {
-        // 从 TObjectPtr 获取原始组件指针
-        auto *Puff = DustMeshes[I].Get();
-        // 跳过无效组件
-        if (!IsValid(Puff))
-            continue;
-        // 偶数编号从左脚靴尖喷出，奇数编号从右手喷出，两处发射源交替分布
-        const bool bFromBoot = (I % 2 == 0);
-        // 计算发射源微调坐标：脚掌略向上抬 5 cm，右手略向下压 4 cm 以紧贴沙面接触点
-        const FVector Origin = bFromBoot ? (BallL + FVector::UpVector * 5.0) : (HandR - FVector::UpVector * 4.0);
-        // 计算每块沙尘独立的归一化循环生命周期 Cycle ∈ [0, 1)：
-        // 通过 (I % 4) 错开循环速率（5.8 ~ 8.35 周/秒）并以 I * 0.091 错开初始相位，消除整齐同步的机械感
-        const float Cycle = FMath::Frac(DustTimer * (5.8f + (I % 4) * 0.85f) + I * 0.091f);
-        // 计算横向扇形散射分量 Fan：5 档静态扇面角度分布 [-0.28, +0.28] 叠加高频正弦微颤
-        const float Fan = (float((I % 5) - 2) * 0.14f) + FMath::Sin(DustTimer * 17.f + I * 2.3f) * 0.05f;
-        // 合成沙尘喷射单位方向向量：主方向逆着滑行方向（-Fwd2D * 0.80），同时向上扬起（随生命周期渐升）并带左右扇形展开
-        const FVector SprayDir =
-            (-Fwd2D * 0.80f + FVector::UpVector * (0.52f + 0.14f * Cycle) + RightDir * Fan).GetSafeNormal();
-        // 计算沿喷射方向飞出的距离：起步 6 cm，随 Cycle 推进脚部最多飞 88 cm，手部最多飞 105 cm
-        const float Travel = 6.f + Cycle * (bFromBoot ? 88.f : 105.f);
-        // 求得当前帧该块沙尘的世界坐标
-        const FVector Pos = Origin + SprayDir * Travel;
-        // 沿飞行方向的长度缩放：从刚扬起时的 0.30（30 cm）线性衰减消散至 0.10（10 cm）
-        const float Len = FMath::Lerp(0.30f, 0.10f, Cycle);
-        // 截面粗细缩放：从 0.022（2.2 cm）逐渐拉细消散至 0.008（0.8 cm）
-        const float Thick = FMath::Lerp(0.022f, 0.008f, Cycle);
-        // 更新世界坐标并将局部 X 轴对齐喷射方向
-        Puff->SetWorldLocationAndRotation(Pos, SprayDir.Rotation());
-        // 应用非均匀缩放形成细长流线型沙流（Y 轴略宽 1.4 倍增强视觉层次）
-        Puff->SetWorldScale3D(FVector(Len, Thick * 1.4f, Thick));
-        // 确保网格处于可见状态
-        Puff->SetVisibility(true, true);
-    }
-}
-
-// TraceSandFloor：在指定查询点处垂直向下发射射线，探测真实沙面接触点与表面法线
 bool USlopeSlideComponent::TraceSandFloor(const FVector &QueryPos, FVector &OutPoint, FVector &OutNormal) const
 {
     // 配置碰撞查询参数：附带性能分析标签 SlopeSlideGround，使用简单碰撞（bTraceComplex=false），并忽略角色自身
@@ -255,7 +128,7 @@ double USlopeSlideComponent::CurrentGroundClearance(const FVector &WorldPoint) c
 bool USlopeSlideComponent::PlayClip(FName Clip, float BlendIn, bool bLoop)
 {
     // 在 Motions 配置表中查找目标动作轨道
-    const auto *Track = Motions.Find(Clip);
+    const auto *Track = GetMotions().Find(Clip);
     // 获取角色骨骼网格当前的动画实例（UAnimInstance）
     auto *Anim = Pawn ? Pawn->GetMesh()->GetAnimInstance() : nullptr;
     // 校验轨道存在、动画资产有效、至少包含 2 帧采样点（保证线性插值安全）以及动画实例有效
@@ -308,7 +181,7 @@ bool USlopeSlideComponent::TryAutoEnter()
     if (!Pawn || Cooldown > 0.f || UTraversalCoordinatorComponent::ActiveOn(Pawn) != ETraversalAction::None)
         return false;
     // 确保核心动作资产 GroundEnter（入坡）和 Loop（循环滑行）均已配置
-    if (!Motions.Contains(TEXT("GroundEnter")) || !Motions.Contains(TEXT("Loop")))
+    if (!GetMotions().Contains(TEXT("GroundEnter")) || !GetMotions().Contains(TEXT("Loop")))
         return false;
 
     // 获取角色胶囊体缩放后的半高，用于由胶囊体中心换算脚底世界坐标
@@ -372,11 +245,16 @@ bool USlopeSlideComponent::TryAutoEnter()
             continue;
 
         // 若角色处于空中且配置了 FallEnter 动作，则播空中切入动画；否则播放地面切入动画 GroundEnter
-        const FName EnterClip = (!bGrounded && Motions.Contains(TEXT("FallEnter"))) ? TEXT("FallEnter")
+        const FName EnterClip = (!bGrounded && GetMotions().Contains(TEXT("FallEnter"))) ? TEXT("FallEnter")
                                                                                      : TEXT("GroundEnter");
         // 启动切入动态蒙太奇（0.10 秒淡入，单次播放）；若播放失败则放弃进入
-        if (!PlayClip(EnterClip, 0.10f, false))
+        if (!RequestTraversal())
             return false;
+        if (!PlayClip(EnterClip, 0.10f, false))
+        {
+            CompleteTraversal();
+            return false;
+        }
 
         // 锁定当前激活赛道并初始化轨道行进参数
         ActiveTrack = Track;
@@ -386,12 +264,10 @@ bool USlopeSlideComponent::TryAutoEnter()
         // 将角色入坡前的速度投影到样条切线方向作为初始滑行速度，并钳制在赛道配置的 [MinSlideSpeed, MaxSlideSpeed] 区间内
         const float InitFwdVel = float(FVector::DotProduct(Pawn->GetVelocity(), SplineDir));
         CurrentSpeed = FMath::Clamp(InitFwdVel, Track->MinSlideSpeed, Track->MaxSlideSpeed);
-        // 记录当前偏航角，俯仰角、翻滚角、平滑转向值与沙尘计时器归零
         CurrentYaw = Pawn->GetActorRotation().Yaw;
         CurrentPitch = 0.f;
         CurrentRoll = 0.f;
         SteerSmooth = 0.f;
-        DustTimer = 0.f;
 
         // 立即清零原角色移动速度并禁用内置 CharacterMovement（置为 MOVE_None），由本组件全权驱动位移与朝向
         Pawn->GetCharacterMovement()->StopMovementImmediately();
@@ -428,7 +304,7 @@ void USlopeSlideComponent::StartGroundExit()
         return;
     }
     // 获取已确认存在的 GroundExit 轨道配置引用
-    const auto &Track = Motions.FindChecked(TEXT("GroundExit"));
+    const auto &Track = GetMotions().FindChecked(TEXT("GroundExit"));
     // 计算角色脚底世界坐标作为平地滑出位移积分的基准起点 ExitOrigin
     const double Half = Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
     ExitOrigin = Pawn->GetActorLocation() - FVector::UpVector * Half;
@@ -456,7 +332,7 @@ void USlopeSlideComponent::StartCliffLaunch()
         return;
     }
     // 获取 CliffExit 轨道配置引用
-    const auto &Track = Motions.FindChecked(TEXT("CliffExit"));
+    const auto &Track = GetMotions().FindChecked(TEXT("CliffExit"));
     // 记录当前脚底位置作为飞跃轨迹积分起点
     const double Half = Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
     ExitOrigin = Pawn->GetActorLocation() - FVector::UpVector * Half;
@@ -480,7 +356,7 @@ bool USlopeSlideComponent::TryJumpOut()
     if (State != ESlopeSlideState::Entering && State != ESlopeSlideState::Sliding)
         return false;
     // 若未配置 Jump 动画或播放失败，则执行保底物理抛射：保留至少 600 cm/s（或 70% 当前滑速）的水平速度并叠加 520 cm/s 向上起跳速度
-    if (!Motions.Contains(TEXT("Jump")) || !PlayClip(TEXT("Jump"), 0.08f, false))
+    if (!GetMotions().Contains(TEXT("Jump")) || !PlayClip(TEXT("Jump"), 0.08f, false))
     {
         const FVector LaunchVel = Pawn->GetActorForwardVector().GetSafeNormal2D() * FMath::Max(600.f, CurrentSpeed * 0.7f) +
                                   FVector::UpVector * 520.f;
@@ -489,7 +365,7 @@ bool USlopeSlideComponent::TryJumpOut()
         return true;
     }
     // 配置有专用 Jump 动作时，以角色当前朝向建立起跳局部坐标系并进入 JumpingOut 动画驱动阶段
-    const auto &Track = Motions.FindChecked(TEXT("Jump"));
+    const auto &Track = GetMotions().FindChecked(TEXT("Jump"));
     const double Half = Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
     ExitOrigin = Pawn->GetActorLocation() - FVector::UpVector * Half;
     ExitForward = Pawn->GetActorForwardVector().GetSafeNormal2D();
@@ -522,7 +398,7 @@ void USlopeSlideComponent::TickComponent(float Delta, ELevelTick Type, FActorCom
 
     // 非空闲状态下统一获取动画实例与当前动作轨道，做完备性检查
     auto *Anim = Pawn->GetMesh()->GetAnimInstance();
-    const auto *Track = Motions.Find(Action);
+    const auto *Track = GetMotions().Find(Action);
     // 若赛道失效、样条缺失、蒙太奇已被外部打断或采样表不足 2 帧，立即安全退出恢复角色控制权
     if (!IsValid(ActiveTrack) || !ActiveTrack->Spline || !Anim || !Montage || !Anim->Montage_IsActive(Montage) ||
         !Track || Track->Samples.Num() < 2)
@@ -614,7 +490,6 @@ void USlopeSlideComponent::TickComponent(float Delta, ELevelTick Type, FActorCom
         // 先将 sin 值钳制在 [0, 0.85]（约 0° ~ 58.2° 防极端跳变），再通过反正弦转角度得到 ActualSlopeDeg
         const double ActualSlopeDeg = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(-SlopeDown.Z, 0.0, 0.85)));
 
-        // 判断当前帧是否应贴合坡度并扬沙：主滑行全程贴合，进入动画则在越过 GroundConformTime 后才开始贴合
         const bool bConform = (State == ESlopeSlideState::Sliding) || (S.SourceTime >= Track->GroundConformTime);
         // 30° 美术制作基准坡度残余差值公式（30-deg Authored Slope Pitch Delta）：
         // 由于 HuaSha_Loop 动画制作时已默认自带 30.0° 下坡双脚姿态，故只施加 (ActualSlopeDeg - 30°) 的差值；
@@ -642,8 +517,8 @@ void USlopeSlideComponent::TickComponent(float Delta, ELevelTick Type, FActorCom
         // 直接设置角色世界位置与旋转（滑坡阶段已由样条与沙面射线约束，关闭碰撞扫掠以避免沙坡网格接缝卡顿）
         Pawn->SetActorLocationAndRotation(RootWorld + ActorUp * Half, ActorRot, false);
 
-        // 贴地期间刷新沙尘拖尾，未贴地时自动隐藏
-        UpdateDustProps(bConform, Delta);
+        if (ContactFX)
+            ContactFX->SetEmitting(bConform);
 
         // 终点提前切换距离：悬崖飞跃在距终点 65 cm 时起跳，平地滑出在距终点 120 cm 时提前开始收招站立
         const double ExitLead = (ActiveTrack->ExitType == ESlopeSlideExitType::CliffLaunch) ? 65.0 : 120.0;
@@ -721,8 +596,8 @@ void USlopeSlideComponent::TickComponent(float Delta, ELevelTick Type, FActorCom
         if (!bHitWall)
             Pawn->SetActorLocationAndRotation(TargetLoc, ActorRot, false);
 
-        // 在源动画 1.25 秒之前继续维持刹停扬沙尾迹，之后角色起身停止扬沙
-        UpdateDustProps(S.SourceTime < 1.25f, Delta);
+        if (ContactFX)
+            ContactFX->SetEmitting(S.SourceTime < 1.25f);
 
         // 提前取消收招判定：若已到达 CancelTime 且玩家正在输入移动方向，立即以 580 cm/s 冲刺速度交回地面行走模式
         if (Track->CancelTime >= 0.f && S.SourceTime >= Track->CancelTime &&
@@ -776,9 +651,9 @@ void USlopeSlideComponent::TickComponent(float Delta, ELevelTick Type, FActorCom
         // 设置角色世界位置与旋转，必要时由引擎执行胶囊体扫掠并填充命中结果 Hit
         Pawn->SetActorLocationAndRotation(ExitOrigin + FVector::UpVector * (Half + 1.5), ActorRot, bEnableSweep, &Hit);
 
-        // 悬崖飞跃尚未越过 LaunchTime（仍处于坡唇助跑滑行段）时继续显示沙尘特效
         const bool bStillOnRamp = (State == ESlopeSlideState::CliffLaunching) && (S.SourceTime < Track->LaunchTime);
-        UpdateDustProps(bStillOnRamp, Delta);
+        if (ContactFX)
+            ContactFX->SetEmitting(bStillOnRamp);
 
         // 若下落期间（AnimUp <= 0）扫掠提前撞击可站立地面（法线 Z > 0.65），或动画已播完尾帧，则平滑交接回引擎物理
         // If descending and capsule hits floor early, or clip finishes, hand cleanly to gravity/falling!
@@ -798,8 +673,8 @@ void USlopeSlideComponent::TickComponent(float Delta, ELevelTick Type, FActorCom
 // Finish：结束滑沙状态，清理所有运行时变量并将控制权安全交还给 CharacterMovementComponent
 void USlopeSlideComponent::Finish(const FVector &ExitVelocity, bool bKeepGroundMode)
 {
-    // 立即隐藏全部程序化沙尘网格
-    UpdateDustProps(false, 0.f);
+    if (ContactFX)
+        ContactFX->SetEmitting(false);
     // 解除当前赛道引用
     ActiveTrack = nullptr;
     // 设置 0.65 秒冷却时间，防止角色刚退出赛道就立刻被重新吸回滑沙状态
@@ -836,4 +711,5 @@ void USlopeSlideComponent::Finish(const FVector &ExitVelocity, bool bKeepGroundM
     Montage = nullptr;
     Action = NAME_None;
     State = ESlopeSlideState::Idle;
+    CompleteTraversal();
 }

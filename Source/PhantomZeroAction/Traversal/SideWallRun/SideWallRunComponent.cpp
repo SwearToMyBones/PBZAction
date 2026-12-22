@@ -226,7 +226,7 @@ bool USideWallRunComponent::FindEntryWall(FSideRunWallInfo &OutWall, FName &OutC
     const FName Clip = BestWall.Side < 0 ? (bRunning ? TEXT("EntryRunL") : TEXT("EntryIdleL"))
                                          : (bRunning ? TEXT("EntryRunR") : TEXT("EntryIdleR"));
     // 确认组件 Motions 映射表中已配置该动作片段
-    if (!Motions.Contains(Clip))
+    if (!GetMotions().Contains(Clip))
         return false;
 
     // 写入输出结果并返回成功
@@ -243,7 +243,7 @@ bool USideWallRunComponent::FindSwitchWall(FSideRunWallInfo &OutWall, double &Ou
     if (!Pawn || State != ESideWallRunState::Running)
         return false;
     // 查找当前正在播放的墙跑轨迹数据
-    const auto *Track = Motions.Find(Action);
+    const auto *Track = GetMotions().Find(Action);
     if (!Track || Track->Samples.Num() < 2)
         return false;
     // 读取当前采样时钟对应的源动画播放时间 W
@@ -256,7 +256,7 @@ bool USideWallRunComponent::FindSwitchWall(FSideRunWallInfo &OutWall, double &Ou
     // 确定切墙动画片段名：左墙切右墙用 SwitchLToR，右墙切左墙用 SwitchRToL
     const FName SwitchClip = WallSide < 0 ? TEXT("SwitchLToR") : TEXT("SwitchRToL");
     // 确认 Motions 中已配置该切墙片段
-    if (!Motions.Contains(SwitchClip))
+    if (!GetMotions().Contains(SwitchClip))
         return false;
 
     // 读取角色当前位置与脚底世界高度
@@ -360,7 +360,7 @@ bool USideWallRunComponent::FindPrompt(FVector &OutAnchor) const
 bool USideWallRunComponent::PlayClip(FName Clip, float SourceStartTime, float BlendIn)
 {
     // 查找轨迹数据及角色骨骼动画实例
-    const auto *Track = Motions.Find(Clip);
+    const auto *Track = GetMotions().Find(Clip);
     auto *Anim = Pawn->GetMesh()->GetAnimInstance();
     // 校验轨迹、源动画、采样点数（至少 2 帧）及动画实例均有效
     if (!Track || !Track->Animation || Track->Samples.Num() < 2 || !Anim)
@@ -415,7 +415,7 @@ void USideWallRunComponent::StartRunningOnWall(const FSideRunWallInfo &Wall, FNa
                                                float BlendIn, double StartOutward, double StartRelZ)
 {
     // 取出目标片段数据（FindChecked 假定调用方已确认该键存在于 Motions 中）
-    const auto &Track = Motions.FindChecked(Clip);
+    const auto &Track = GetMotions().FindChecked(Clip);
     // 将起始采样下标安全钳制在 [0, Num - 2]，保证后续插值 I 与 I + 1 不越界
     StartSample = FMath::Clamp(StartSample, 0, Track.Samples.Num() - 2);
     // 读取起始采样点数据 S0（X=沿墙位移, Y=离墙距离, Z=相对高度, W=源动画时间）
@@ -464,7 +464,7 @@ void USideWallRunComponent::StartSwitch(const FSideRunWallInfo &NextWall, double
 {
     // 按当前所跑墙的左右侧选择左切右或右切左动画片段
     const FName Clip = WallSide < 0 ? TEXT("SwitchLToR") : TEXT("SwitchRToL");
-    const auto *Track = Motions.Find(Clip);
+    const auto *Track = GetMotions().Find(Clip);
     if (!Track || Track->Samples.Num() < 2)
         return;
     // 以 0.08s 快速混入播放切墙动态蒙太奇
@@ -499,7 +499,7 @@ void USideWallRunComponent::StartJumpOut()
 {
     // 根据当前墙在左侧还是右侧选择对应的跳出动画片段
     const FName Clip = WallSide < 0 ? TEXT("JumpOutL") : TEXT("JumpOutR");
-    const auto *Track = Motions.Find(Clip);
+    const auto *Track = GetMotions().Find(Clip);
     // 若缺少跳出片段数据则直接结束侧墙跑恢复常规下落
     if (!Track || Track->Samples.Num() < 2)
     {
@@ -582,6 +582,13 @@ void USideWallRunComponent::StartJumpOut()
 // 响应交互按键：奔跑中尝试切向对侧墙，地面空闲时尝试助跑上墙
 bool USideWallRunComponent::TryInteract()
 {
+    if (State == ESideWallRunState::Running)
+        return StartTraversal();
+    return RequestTraversal();
+}
+
+bool USideWallRunComponent::StartTraversal()
+{
     if (!Pawn)
         return false;
 
@@ -611,7 +618,7 @@ bool USideWallRunComponent::TryInteract()
         return false;
 
     // 取出匹配到的入墙动画轨迹数据，并记录起跑瞬间的脚底基准高度 BaseFloorZ
-    const auto &Track = Motions.FindChecked(Clip);
+    const auto &Track = GetMotions().FindChecked(Clip);
     const double Half = Pawn->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
     const FVector Pos = Pawn->GetActorLocation();
     BaseFloorZ = Pos.Z - Half;
@@ -653,7 +660,7 @@ bool USideWallRunComponent::TryJumpOut()
     if (State != ESideWallRunState::Running)
         return false;
     // 校验当前播放轨迹有效
-    const auto *Track = Motions.Find(Action);
+    const auto *Track = GetMotions().Find(Action);
     if (!Track || Track->Samples.Num() < 2)
         return false;
     // 检查当前源动画时间是否已到达双脚踏墙时刻 WallAttachTime（未真正上墙前不允许立刻蹬墙跳出）
@@ -679,7 +686,7 @@ void USideWallRunComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
     }
 
     // 查找当前动作键对应的采样轨迹，无效则退出
-    const auto *Track = Motions.Find(Action);
+    const auto *Track = GetMotions().Find(Action);
     if (!Track || Track->Samples.Num() < 2)
     {
         Finish();
@@ -780,7 +787,7 @@ void USideWallRunComponent::TickComponent(float Delta, ELevelTick Type, FActorCo
         {
             // 按目标墙的左右侧挑选对应的基础侧墙跑动画（EntryIdleL / EntryIdleR）
             const FName NextClip = PendingWall.Side < 0 ? TEXT("EntryIdleL") : TEXT("EntryIdleR");
-            if (const auto *NextTrack = Motions.Find(NextClip))
+            if (const auto *NextTrack = GetMotions().Find(NextClip))
             {
                 // 直接从 1.15 秒（已经处于墙面稳态奔跑的中段姿态）切入，跳过地面起跳前摇
                 const int32 ContIdx = FindSampleIndexByTime(*NextTrack, 1.15f);
@@ -890,4 +897,5 @@ void USideWallRunComponent::Finish()
     WallSide = 0;
     State = ESideWallRunState::Idle;
     SetComponentTickEnabled(false);
+    CompleteTraversal();
 }

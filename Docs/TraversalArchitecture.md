@@ -1,5 +1,7 @@
 # 八套地形交互与动作系统的架构全景与学习路线
 
+> 这里保留重构前的实现与测试记录。当前能力、输入、资产归属和验证方法请读 [GAS 版本交接说明](TraversalGAS.md)。
+
 学习前请先读[资产工作流与可接手性审查](TraversalAuthoringAudit.md)。下文记录当前实现，其中部分做法仅适合验证原型。
 
 2026-12-06 · UE 5.8.3 · 单机第三人称训练关（`L_TraversalTest`） · [验证记录](TraversalVerification.md) · [全景交互教程 HTML](../Traversal_Tutorial.html)

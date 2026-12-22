@@ -23,7 +23,7 @@
 // 引入玩家控制器头文件，用于控制镜头、切换视角和发送模拟按键输入
 #include "GameFramework/PlayerController.h"
 // 引入模拟输入按键事件参数结构体头文件
-#include "InputKeyEventArgs.h"
+#include "Tests/TraversalTestInput.h"
 // 引入 Unreal 自动化测试框架核心头文件
 #include "Misc/AutomationTest.h"
 // 引入截图请求接口头文件（FScreenshotRequest）
@@ -190,8 +190,7 @@ class FWallRoute : public IAutomationLatentCommand
                 Ladder->Destroy();
             }
             // 模拟轻按一次 E 键触发翻墙
-            Key(EKeys::E, true);
-            Key(EKeys::E, false);
+            TraversalTests::Tap(PC, EKeys::E);
             break;
         // 阶段 3：等待翻墙组件激活，校验所有权互斥锁与选中的动作变体名称，并按需在起翻瞬间松开 W
         case 3:

@@ -1,6 +1,10 @@
 {
   "EngineAssociation": "5.8",
   "Plugins": [
+    { "Name": "GeometryScripting", "Enabled": true, "TargetAllowList": ["Editor"] },
+    { "Name": "Niagara", "Enabled": true },
+    { "Name": "GameplayAbilities", "Enabled": true },
+    { "Name": "PBZCombat", "Enabled": true },
     {
       "Enabled": true,
       "Name": "EnhancedInput"
@@ -29,6 +33,11 @@
       "LoadingPhase": "Default",
       "Name": "PhantomZeroAction",
       "Type": "Runtime"
+    },
+    {
+      "Name": "PhantomZeroActionEditor",
+      "Type": "UncookedOnly",
+      "LoadingPhase": "PreDefault"
     }
   ],
   "FileVersion": 3

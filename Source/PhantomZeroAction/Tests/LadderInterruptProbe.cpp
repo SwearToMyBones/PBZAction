@@ -8,6 +8,11 @@
 #include "Core/PBZPlayerCharacter.h"
 // 引入动画实例头文件，用于查询和强制打断当前正在播放的蒙太奇（AnimMontage）
 #include "Animation/AnimInstance.h"
+#include "AbilitySystemComponent.h"
+#include "Abilities/TraversalGameplayAbility.h"
+#include "Abilities/TraversalTags.h"
+#include "Core/TraversalCoordinatorComponent.h"
+#include "Traversal/Wall/WallTraversalComponent.h"
 // 引入胶囊体组件头文件，用于获取角色胶囊半高以及检查移动忽略碰撞列表
 #include "Components/CapsuleComponent.h"
 // 引入骨骼网格体组件头文件，用于从角色模型获取 AnimInstance
@@ -38,7 +43,7 @@ class FLadderInterruptProbe : public IAutomationLatentCommand
 {
   public:
     // 构造函数：保存所属自动化测试对象指针，用于记录断言和错误信息
-    explicit FLadderInterruptProbe(FAutomationTestBase *InTest) : Test(InTest) {}
+    explicit FLadderInterruptProbe(FAutomationTestBase *InTest, bool bCancel = false) : Test(InTest), bCancelAbility(bCancel) {}
     // 每帧更新函数：按 Phase 0 -> 1 -> 2 -> 3 顺序推进梯子打断验证状态机
     bool Update() override
     {
@@ -52,6 +57,8 @@ class FLadderInterruptProbe : public IAutomationLatentCommand
         if (!Test->TestNotNull(TEXT("Training pawn"), Pawn))
             return true;
         // 获取角色移动组件，用于查询移动模式（如 MOVE_Falling、MOVE_None、IsMovingOnGround）
+        auto *ASC = Pawn->GetAbilitySystemComponent();
+        const FGameplayTag Tag = TraversalTags::Active;
         auto *Move = Pawn->GetCharacterMovement();
         // 获取角色挂载的梯子攀爬组件
         auto *Climb = Pawn->LadderTraversal.Get();
@@ -104,7 +111,22 @@ class FLadderInterruptProbe : public IAutomationLatentCommand
             // 若角色仍在空中未落地，返回 false 等待下一帧
             if (!Move->IsMovingOnGround()) return false;
             // 调用梯子组件的 TryInteract() 尝试抓住梯子，并断言必须成功进入；失败则终止测试
-            if (!Test->TestTrue(TEXT("Enter ladder"), Climb->TryInteract())) return true;
+            {
+                FVector Anchor;
+                auto* Coordinator = Pawn->TraversalCoordinator.Get();
+                Test->TestTrue(TEXT("Ladder is available before blocking"),
+                    Coordinator->QueryInteraction(Anchor) == ETraversalAction::Ladder);
+                ASC->AddLooseGameplayTag(TraversalTags::BlockInteract);
+                Test->TestFalse(TEXT("Manual input blocked"), Coordinator->TryInteract());
+                Test->TestTrue(TEXT("Prompt suppressed"), Coordinator->QueryInteraction(Anchor) == ETraversalAction::None);
+                ASC->RemoveLooseGameplayTag(TraversalTags::BlockInteract);
+                ASC->AddLooseGameplayTag(TraversalTags::BlockTraversal);
+                Test->TestFalse(TEXT("GAS rejects even direct entry"), Climb->TryInteract());
+                ASC->RemoveLooseGameplayTag(TraversalTags::BlockTraversal);
+                Test->TestEqual(TEXT("Rejected activation leaves no lock"), ASC->GetTagCount(Tag), 0);
+                if (!Test->TestTrue(TEXT("Enter ladder"), Climb->TryInteract())) return true;
+                ASC->AddLooseGameplayTag(TraversalTags::BlockJump);
+            }
             break;
         // 阶段 2：等待进入梯子静止抓握状态（Holding），校验附着状态后立刻强制停止蒙太奇以模拟异常打断
         case 2:
@@ -118,7 +140,25 @@ class FLadderInterruptProbe : public IAutomationLatentCommand
             if (!Test->TestTrue(TEXT("Holding montage active before stop"), Anim->IsAnyMontagePlaying()))
                 return true;
             // 以 0 秒混出时间立即强制停止所有正在播放的蒙太奇，模拟受击/外部系统打断动画
-            Anim->Montage_Stop(0.f);
+            Test->TestEqual(TEXT("GAS owns traversal"), ASC->GetTagCount(Tag), 1);
+            Test->TestEqual(TEXT("Ladder identity"), ASC->GetTagCount(TraversalTags::Ladder), 1);
+            Test->TestEqual(TEXT("Jump restrictions stack"), ASC->GetTagCount(TraversalTags::BlockJump), 2);
+            Test->TestEqual(TEXT("Normal move blocked"), ASC->GetTagCount(TraversalTags::BlockMove), 1);
+            Test->TestEqual(TEXT("Ground dash blocked"), ASC->GetTagCount(TraversalTags::BlockDash), 1);
+            {
+                int32 TraversalSpecCount = 0;
+                for (const FGameplayAbilitySpec& Spec : ASC->GetActivatableAbilities())
+                {
+                    if (Spec.Ability && Spec.Ability->IsA<UTraversalGameplayAbility>())
+                        ++TraversalSpecCount;
+                }
+                Test->TestEqual(TEXT("Eight traversal specs granted"), TraversalSpecCount, 8);
+            }
+            Test->TestFalse(TEXT("Reject second traversal"), Pawn->WallTraversal->TryInteract());
+            if (bCancelAbility)
+                ASC->CancelAllAbilities();
+            else
+                Anim->Montage_Stop(0.f);
             // 设置观测时间点为 1 秒后，留出足够帧数让组件检测蒙太奇中断并完成状态清理
             ObserveAt = Now + 1.;
             break;
@@ -136,6 +176,13 @@ class FLadderInterruptProbe : public IAutomationLatentCommand
                    *UEnum::GetValueAsString(Climb->State), *Climb->Action.ToString(), Playing, Disabled,
                    IsValid(Climb->Ladder.Get()));
             // 断言：角色移动模式必须已恢复（不再是 MOVE_None）
+            Test->TestEqual(TEXT("GAS releases traversal"), ASC->GetTagCount(Tag), 0);
+            Test->TestEqual(TEXT("Release ladder identity"), ASC->GetTagCount(TraversalTags::Ladder), 0);
+            Test->TestEqual(TEXT("Release normal move"), ASC->GetTagCount(TraversalTags::BlockMove), 0);
+            Test->TestEqual(TEXT("Release ground dash"), ASC->GetTagCount(TraversalTags::BlockDash), 0);
+            Test->TestEqual(TEXT("External jump restriction survives"), ASC->GetTagCount(TraversalTags::BlockJump), 1);
+            ASC->RemoveLooseGameplayTag(TraversalTags::BlockJump);
+            Test->TestEqual(TEXT("Last owner releases jump"), ASC->GetTagCount(TraversalTags::BlockJump), 0);
             Test->TestTrue(TEXT("Restore movement"), !Disabled);
             // 断言：梯子状态必须完全释放，回到 Ground、梯子指针置空且动作名称为空（None）
             Test->TestTrue(TEXT("Release ladder state"), Climb->State == ELadderState::Ground &&
@@ -157,6 +204,7 @@ class FLadderInterruptProbe : public IAutomationLatentCommand
   private:
     // 所属自动化测试基类指针，用于调用 TestTrue/TestFalse/TestNotNull/AddError
     FAutomationTestBase *Test;
+    bool bCancelAbility;
     // 本次探测选中的目标梯子弱引用，避免持有强引用影响 GC
     TWeakObjectPtr<ALadderActor> Target;
     // 记录进入梯子前摄像机弹簧臂的 bEnableCameraLag 原始布尔值
@@ -183,4 +231,11 @@ bool FLadderInterruptAudit::RunTest(const FString &Parameters)
     return true;
 }
 // 结束 WITH_DEV_AUTOMATION_TESTS 条件编译块
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTraversalCancelAudit, "PhantomZeroAction.Traversal.AbilityCancel",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FTraversalCancelAudit::RunTest(const FString& Parameters)
+{
+    ADD_LATENT_AUTOMATION_COMMAND(FLadderInterruptProbe(this, true));
+    return true;
+}
 #endif

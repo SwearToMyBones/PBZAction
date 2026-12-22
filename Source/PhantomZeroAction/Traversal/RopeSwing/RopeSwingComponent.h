@@ -13,6 +13,8 @@
 
 // 防止头文件在同一个编译单元中被重复包含
 #pragma once
+#include "Engine/DataAsset.h"
+#include "Abilities/TraversalActionComponent.h"
 // 引入 UE5 核心最小头文件（基础类型、容器、数学库、TObjectPtr 等）
 #include "CoreMinimal.h"
 // 引入 UActorComponent 基类头文件
@@ -70,11 +72,23 @@ struct FRopeSwingMotion
 };
 
 // 荡绳行为组件类；归属 Traversal 分组并允许在蓝图编辑器中添加到角色组件树
+UCLASS(BlueprintType)
+class PHANTOMZEROACTION_API URopeSwingMotionProfile : public UDataAsset
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(EditAnywhere, Category="Motion")
+    TMap<FName, FRopeSwingMotion> Motions;
+};
+
 UCLASS(ClassGroup = (Traversal), meta = (BlueprintSpawnableComponent))
-class PHANTOMZEROACTION_API URopeSwingComponent : public UActorComponent
+class PHANTOMZEROACTION_API URopeSwingComponent : public UTraversalActionComponent
 {
     // UE 类反射系统宏
     GENERATED_BODY()
+    virtual void AbortTraversal() override { Finish(); }
+    virtual bool StartTraversal() override;
+
   public:
     // 构造函数：允许组件 Tick，但初始关闭 Tick，仅在荡绳激活期间开启
     URopeSwingComponent();
@@ -101,8 +115,20 @@ class PHANTOMZEROACTION_API URopeSwingComponent : public UActorComponent
     FName Action;
 
     // 荡绳动作风格映射表（键为 "StyleA" / "StyleB"，值为对应的动画资产与 120 Hz 烘焙轨道）
-    UPROPERTY(EditAnywhere, Category = "RopeSwing")
+    UPROPERTY(EditDefaultsOnly, Category="Traversal|Motion")
+    TObjectPtr<URopeSwingMotionProfile> MotionProfile;
+
+#if WITH_EDITORONLY_DATA
+    // Used only by Tools/TraversalAssets/Migrate.py when upgrading an old Blueprint.
+    UPROPERTY(EditDefaultsOnly, AdvancedDisplay, Category="Migration")
     TMap<FName, FRopeSwingMotion> Motions;
+#endif
+
+    const TMap<FName, FRopeSwingMotion>& GetMotions() const
+    {
+        static const TMap<FName, FRopeSwingMotion> Empty;
+        return MotionProfile ? MotionProfile->Motions : Empty;
+    }
 
     // 获取当前正在交互/抓握的绳索 Actor 原始指针（供外部 HUD、相机或自动化测试查询绳索状态）
     ARopeSwingActor *GetActiveRope() const { return ActiveRope.Get(); }

@@ -29,8 +29,27 @@ __pycache__/
 *.log.txt
 *.err
 
-# Plan B lightweight showcase exclusions
+# Keep authored gameplay data reviewable without importing art libraries or caches.
 Content/
+/Content/**
+!/Content/
+!/Content/**/
+!/Content/Traversal/*/GA_*.uasset
+!/Content/Traversal/*/DA_*Motion.uasset
+!/Content/Traversal/Maps/L_TraversalTest.umap
+!/Content/Traversal/Input/*.uasset
+!/Content/Combat/Input/*.uasset
+!/Content/Combat/Data/**/DA_*.uasset
+!/Content/Combat/Data/DT_*.uasset
+!/Content/**/BP_*.uasset
+!/Content/Gap/DA_GapCrossing.uasset
+!/Content/Ladder/DA_LadderMotion.uasset
+!/Content/PlumPole/Retarget/DA_PlumPoleMotion.uasset
+/Content/Traversal/Generated/
+/Content/Developers/
+/Content/Collections/
+/LocalBackups/
+
 *.html
 /*.mp4
 PlumPoleExecutionPlan.md
@@ -43,6 +62,10 @@ Tools/cfg/
 Tools/dotnet10/
 Tools/dotnet-install.ps1
 Tools/pbz-unpack/
+# Local-only exporter contains machine-specific secrets.
+Tools/CombatAssets/ExportPBZWeapon.py
+# Intermediate contact sheets from demo capture.
+Reference/qa_*.jpg
 Tools/json_*/
 Tools/pbz_*/
 Tools/*.txt

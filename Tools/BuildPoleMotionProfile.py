@@ -287,36 +287,7 @@ for timeline in objects.values():
     ):
         variants[timeline["Name"]] = build(timeline, True)
 lib = u.EditorAssetLibrary
-folder = "/Game/PlumPole/Retarget"
-name = "DA_PlumPoleMotion"
-path = folder + "/" + name
-if lib.does_asset_exist(path):
-    profile = lib.load_asset(path)
-else:
-    factory = u.DataAssetFactory()
-    factory.set_editor_property("data_asset_class", u.PlumPoleMotionProfile)
-    profile = u.AssetToolsHelpers.get_asset_tools().create_asset(
-        name, folder, u.PlumPoleMotionProfile, factory
-    )
-head = lib.load_asset(
-    "/Game/PlumPole/LionHead/SK_PBZLionHead/SkeletalMeshes/SK_PBZLionHead"
-)
-assert head
-profile.set_editor_property("lion_head_mesh", head)
-profile.set_editor_property(
-    "ground_grip", original_tracks("Hun_LionHead_B_Battle_Idle_L")[2]
-)
-profile.set_editor_property("tracks", tracks)
-profile.set_editor_property("lion_head_tracks", variants)
-lib.save_loaded_asset(profile, False)
-character = lib.load_asset("/Game/Traversal/Blueprints/BP_PBZPlayerCharacter")
-u.get_default_object(character.generated_class()).get_editor_property(
-    "plum_pole_traversal"
-).set_editor_property("motion_profile", profile)
-lib.save_loaded_asset(character, False)
-
-animation_bp = lib.load_asset("/Game/PlumPole/Animations/ABP_PlumPoleManny")
-assert u.PlumPoleMotionProfile.configure_traversal_slot(animation_bp)
-u.BlueprintEditorLibrary.compile_blueprint(animation_bp)
-assert lib.save_loaded_asset(animation_bp, False)
-
+import sys
+sys.path.insert(0, str(root.parents[1] / "Tools"))
+from TraversalAssets.Staging import stage
+stage("PlumPole", "/Game/PlumPole/Retarget/DA_PlumPoleMotion", tracks=tracks, lion_head_tracks=variants)

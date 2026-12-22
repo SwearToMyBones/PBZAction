@@ -29,7 +29,7 @@ public class PhantomZeroAction : ModuleRules
 		// - "EnhancedInput"：UE5 增强输入系统（UEnhancedInputComponent、UInputAction、UInputMappingContext）
 		// - "UMG"：Unreal Motion Graphics 界面系统（UUserWidget、CreateWidget 等）
 		// - "Slate"：底层 UI 框架（如触摸屏虚拟摇杆 SVirtualJoystick 的检测接口）
-		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "UMG", "Slate" });
+		PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore", "EnhancedInput", "UMG", "Slate", "GameplayAbilities", "GameplayTags", "GameplayTasks", "Niagara", "PBZCombatRuntime" });
 		// 仅在构建编辑器目标（Target.bBuildEditor 为 true）时，私有依赖 UnrealEd 编辑器模块，避免打包独立游戏时引入编辑器依赖
         if (Target.bBuildEditor) PrivateDependencyModuleNames.Add("UnrealEd");
     }

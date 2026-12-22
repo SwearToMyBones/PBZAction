@@ -1,5 +1,6 @@
 // 防止头文件在同一次编译中被重复包含
 #pragma once
+#include "Abilities/TraversalActionComponent.h"
 // 引入虚幻引擎核心基础头文件
 #include "CoreMinimal.h"
 // 引入 Actor 组件基类 UActorComponent，用于将梅花桩跑酷逻辑挂载到角色身上
@@ -46,10 +47,12 @@ enum class EPlumPoleState : uint8
 // 梅花桩跑酷控制组件：挂载在 ACharacter 上，负责选桩、状态切换、轨迹采样驱动角色位姿与动态蒙太奇同步
 // ClassGroup=(Traversal) 用于在编辑器添加组件菜单中归类，BlueprintSpawnableComponent 允许在蓝图中添加该组件
 UCLASS(ClassGroup = (Traversal), meta = (BlueprintSpawnableComponent))
-class PHANTOMZEROACTION_API UPlumPoleTraversalComponent : public UActorComponent
+class PHANTOMZEROACTION_API UPlumPoleTraversalComponent : public UTraversalActionComponent
 {
     // 展开 UHT 反射与序列化样板代码
     GENERATED_BODY()
+    virtual void AbortTraversal() override { ReleaseToGround(); }
+
   public:
     // 构造函数：开启 Tick 能力但默认关闭 Tick，进入梅花桩后按需开启以节省性能
     UPlumPoleTraversalComponent();

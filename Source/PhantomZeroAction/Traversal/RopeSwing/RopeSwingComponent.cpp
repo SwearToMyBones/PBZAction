@@ -81,7 +81,7 @@ bool URopeSwingComponent::FindRope(ARopeSwingActor *&OutRope, FVector &OutStartA
         !Pawn->GetCharacterMovement()->IsMovingOnGround())
         return false;
     // 至少要配置 StyleA 或 StyleB 之一才能执行荡绳动作
-    if (!Motions.Contains(TEXT("StyleA")) && !Motions.Contains(TEXT("StyleB")))
+    if (!GetMotions().Contains(TEXT("StyleA")) && !GetMotions().Contains(TEXT("StyleB")))
         return false;
 
     // 计算角色脚底世界坐标与水平面内的单位朝向向量
@@ -199,6 +199,11 @@ int32 URopeSwingComponent::FindSampleIndexByTime(const FRopeSwingMotion &Track, 
 // TryInteract：响应玩家交互按键，启动从当前位置跨越峡谷到达目标平台的完整荡绳流程
 bool URopeSwingComponent::TryInteract()
 {
+    return RequestTraversal();
+}
+
+bool URopeSwingComponent::StartTraversal()
+{
     // 仅在宿主有效且处于空闲状态时允许触发
     if (!Pawn || State != ERopeSwingState::Idle)
         return false;
@@ -213,15 +218,15 @@ bool URopeSwingComponent::TryInteract()
     // 若设为 0 则按 SwingCounter 奇偶性自动交替播放以提升视觉丰富度
     // Pick StyleA (Hun_Rope_Swing_1) or StyleB (Hun_Rope_Swing_2) per rope preference or alternating.
     FName Clip = TEXT("StyleA");
-    if (Rope->PreferredStyle == 2 && Motions.Contains(TEXT("StyleB")))
+    if (Rope->PreferredStyle == 2 && GetMotions().Contains(TEXT("StyleB")))
         Clip = TEXT("StyleB");
-    else if (Rope->PreferredStyle == 1 && Motions.Contains(TEXT("StyleA")))
+    else if (Rope->PreferredStyle == 1 && GetMotions().Contains(TEXT("StyleA")))
         Clip = TEXT("StyleA");
-    else if ((SwingCounter % 2 == 1) && Motions.Contains(TEXT("StyleB")))
+    else if ((SwingCounter % 2 == 1) && GetMotions().Contains(TEXT("StyleB")))
         Clip = TEXT("StyleB");
 
     // 获取对应风格的烘焙轨道及角色动画实例，校验资源完整性
-    const auto *Track = Motions.Find(Clip);
+    const auto *Track = GetMotions().Find(Clip);
     auto *Anim = Pawn->GetMesh()->GetAnimInstance();
     if (!Track || !Track->Animation || Track->Samples.Num() < 2 || !Anim)
         return false;
@@ -290,7 +295,7 @@ void URopeSwingComponent::TickComponent(float Delta, ELevelTick Type, FActorComp
     Super::TickComponent(Delta, Type, Tick);
     // 获取动画实例与当前风格轨道，若角色、蒙太奇或采样表任一异常则立即安全退出
     auto *Anim = Pawn ? Pawn->GetMesh()->GetAnimInstance() : nullptr;
-    const auto *Track = Motions.Find(Action);
+    const auto *Track = GetMotions().Find(Action);
     if (!Pawn || !Anim || !Montage || !Anim->Montage_IsActive(Montage) || !Track || Track->Samples.Num() < 2)
     {
         Finish();
@@ -417,4 +422,5 @@ void URopeSwingComponent::Finish()
     Action = NAME_None;
     State = ERopeSwingState::Idle;
     SetComponentTickEnabled(false);
+    CompleteTraversal();
 }

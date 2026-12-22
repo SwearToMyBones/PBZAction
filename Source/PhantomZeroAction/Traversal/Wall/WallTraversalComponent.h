@@ -1,5 +1,7 @@
 // 防止头文件在同一次编译中被重复包含
 #pragma once
+#include "Engine/DataAsset.h"
+#include "Abilities/TraversalActionComponent.h"
 // 引入虚幻引擎核心基础头文件
 #include "CoreMinimal.h"
 // 引入 Actor 组件基类 UActorComponent
@@ -36,11 +38,46 @@ struct FWallMotion
 };
 
 // 墙面跨越/爬墙控制组件：挂载在 ACharacter 上，支持矮墙翻越（Vault）、低台/高台攀登（Low/High）及中高层跑墙上攀（UpMid/UpHigh）
+// Height range is [MinHeight, MaxHeight), except the inclusive global ceiling.
+USTRUCT(BlueprintType)
+struct FWallTraversalRule
+{
+    GENERATED_BODY()
+    UPROPERTY(EditAnywhere, Category="Geometry") double MinHeight = 0;
+    UPROPERTY(EditAnywhere, Category="Geometry") double MaxHeight = 0;
+    UPROPERTY(EditAnywhere, Category="Geometry") bool bPlatform = true;
+    UPROPERTY(EditAnywhere, Category="Standing") double StandDistance = 0;
+    UPROPERTY(EditAnywhere, Category="Standing") FName StandClip;
+    UPROPERTY(EditAnywhere, Category="Running") double RunDistance = 0;
+    UPROPERTY(EditAnywhere, Category="Running") FName RunClip;
+};
+
+UCLASS(BlueprintType)
+class PHANTOMZEROACTION_API UWallMotionProfile : public UDataAsset
+{
+    GENERATED_BODY()
+public:
+    UPROPERTY(EditAnywhere, Category="Motion")
+    TMap<FName, FWallMotion> Motions;
+
+    UPROPERTY(EditAnywhere, Category="Detection", meta=(TitleProperty="StandClip"))
+    TArray<FWallTraversalRule> Rules;
+    UPROPERTY(EditAnywhere, Category="Detection", meta=(ClampMin="1"))
+    double DepthProbe = 150;
+    UPROPERTY(EditAnywhere, Category="Detection", meta=(ClampMin="0", ClampMax="1"))
+    double FacingThreshold = 0.7;
+    UPROPERTY(EditAnywhere, Category="Alignment")
+    FVector2D LiftWindow = FVector2D(0.42, 0.67);
+};
+
 UCLASS(ClassGroup = (Traversal), meta = (BlueprintSpawnableComponent))
-class PHANTOMZEROACTION_API UWallTraversalComponent : public UActorComponent
+class PHANTOMZEROACTION_API UWallTraversalComponent : public UTraversalActionComponent
 {
     // 展开 UHT 反射与序列化样板代码
     GENERATED_BODY()
+    virtual void AbortTraversal() override { Finish(); }
+    virtual bool StartTraversal() override;
+
   public:
     // 构造函数：开启 Tick 能力但默认关闭，仅在执行翻墙/爬墙期间启用
     UWallTraversalComponent();
@@ -62,7 +99,20 @@ class PHANTOMZEROACTION_API UWallTraversalComponent : public UActorComponent
     // 当前正在执行的墙面动作名称（如 "VaultRun"、"HighStand"、"UpMidRun"、"RunStop" 等），未激活时为 NAME_None
     UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly) FName Action;
     // 动作名称到 FWallMotion 轨迹配置的映射表，在蓝图或编辑器实例中配置各类翻墙与爬墙数据
-    UPROPERTY(EditAnywhere) TMap<FName, FWallMotion> Motions;
+    UPROPERTY(EditDefaultsOnly, Category="Traversal|Motion")
+    TObjectPtr<UWallMotionProfile> MotionProfile;
+
+#if WITH_EDITORONLY_DATA
+    // Used only by Tools/TraversalAssets/Migrate.py when upgrading an old Blueprint.
+    UPROPERTY(EditDefaultsOnly, AdvancedDisplay, Category="Migration")
+    TMap<FName, FWallMotion> Motions;
+#endif
+
+    const TMap<FName, FWallMotion>& GetMotions() const
+    {
+        static const TMap<FName, FWallMotion> Empty;
+        return MotionProfile ? MotionProfile->Motions : Empty;
+    }
 
   private:
     // 在 "DefaultSlot" 插槽上播放指定动作 Clip 的暂停式动态蒙太奇，并从源时间 StartTime 切入
